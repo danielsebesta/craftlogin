@@ -2,8 +2,16 @@ import { interactionPolicy } from 'oidc-provider';
 
 import { english } from '../locales/en.js';
 import { permitsAuthenticationContext } from './authentication-context.js';
+import { MINECRAFT_PROFILE_SKIN_ACR } from './constants.js';
 
-export function createMinecraftInteractionPolicy(): interactionPolicy.DefaultPolicy {
+export interface SkinSessionPolicy {
+  /** Reads the client's server-side skin opt-in; a missing client must resolve to false. */
+  allowsSkinSession(clientId: string): Promise<boolean>;
+}
+
+export function createMinecraftInteractionPolicy(
+  skinSessions: SkinSessionPolicy,
+): interactionPolicy.DefaultPolicy {
   const policy = interactionPolicy.base();
   const login = policy.get('login');
   if (login === undefined) {
@@ -37,6 +45,23 @@ export function createMinecraftInteractionPolicy(): interactionPolicy.DefaultPol
         const current: unknown = oidc.acr;
         return typeof requested !== 'string' ||
           (typeof current === 'string' && permitsAuthenticationContext(requested, current))
+          ? interactionPolicy.Check.NO_NEED_TO_PROMPT
+          : interactionPolicy.Check.REQUEST_PROMPT;
+      },
+    ),
+  );
+  // The session cookie is shared by every client, so a skin sign-in through an
+  // opted-in client would otherwise carry over to clients that never accepted
+  // skin. A failed client lookup rejects the request instead of allowing it.
+  login.checks.add(
+    new interactionPolicy.Check(
+      'minecraft_skin_session_opt_in',
+      english.interaction.interactionRequired,
+      async ({ oidc }): Promise<boolean> => {
+        const current: unknown = oidc.acr;
+        const clientId = oidc.client?.clientId;
+        return current !== MINECRAFT_PROFILE_SKIN_ACR ||
+          (clientId !== undefined && (await skinSessions.allowsSkinSession(clientId)))
           ? interactionPolicy.Check.NO_NEED_TO_PROMPT
           : interactionPolicy.Check.REQUEST_PROMPT;
       },

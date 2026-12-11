@@ -97,6 +97,7 @@ describe('CraftLogin OIDC provider', (): void => {
         ),
       issuer,
       jwks: { keys: [createSigningKey()] },
+      skinSessions: { allowsSkinSession: () => Promise.resolve(false) },
       logoutSource: renderLogoutPage,
       postLogoutSuccessSource: renderLogoutSuccessPage,
       renderError: renderAuthorizationError,
@@ -501,6 +502,7 @@ describe('CraftLogin OIDC provider', (): void => {
         ),
       issuer,
       jwks: { keys: [createSigningKey()] },
+      skinSessions: { allowsSkinSession: () => Promise.resolve(false) },
       renderError: renderAuthorizationError,
     });
     provider.proxy = true;

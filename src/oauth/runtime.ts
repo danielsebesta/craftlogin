@@ -48,6 +48,10 @@ export function createOAuthRuntime(
     issuer: config.issuer,
     jwks: config.jwks,
     renderError: config.renderError,
+    skinSessions: {
+      allowsSkinSession: async (clientId: string): Promise<boolean> =>
+        (await config.clientNames?.findClient(clientId))?.skinVerificationEnabled === true,
+    },
     ...(config.logoutSource === undefined ? {} : { logoutSource: config.logoutSource }),
     ...(config.postLogoutSuccessSource === undefined
       ? {}
