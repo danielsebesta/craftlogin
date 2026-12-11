@@ -14,7 +14,7 @@ import {
   MINECRAFT_ONLINE_MODE_ACR,
   MINECRAFT_PROFILE_SKIN_ACR,
 } from './constants.js';
-import { createMinecraftInteractionPolicy } from './interaction-policy.js';
+import { createMinecraftInteractionPolicy, type SkinSessionPolicy } from './interaction-policy.js';
 import { oidcSessionTtl } from './session-security.js';
 
 const ISSUER_SCHEMA = z
@@ -36,6 +36,7 @@ export interface CraftLoginProviderOptions {
   readonly logoutSource?: LogoutSourceRenderer;
   readonly postLogoutSuccessSource?: PostLogoutSuccessRenderer;
   readonly renderError: NonNullable<Configuration['renderError']>;
+  readonly skinSessions: SkinSessionPolicy;
 }
 
 type ProviderContext = Parameters<NonNullable<Configuration['renderError']>>[0];
@@ -135,7 +136,7 @@ export function createCraftLoginProvider(options: CraftLoginProviderOptions): Pr
     },
     findAccount: options.findAccount,
     interactions: {
-      policy: createMinecraftInteractionPolicy(),
+      policy: createMinecraftInteractionPolicy(options.skinSessions),
       url: (_context, interaction): string => `/interaction/${encodeURIComponent(interaction.uid)}`,
     },
     jwks: options.jwks,

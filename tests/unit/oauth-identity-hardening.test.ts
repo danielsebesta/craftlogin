@@ -41,6 +41,8 @@ interface Harness {
   readonly issuer: string;
   readonly port: number;
   readonly server: FastifyInstance;
+  /** Clients whose server-side setting accepts skin sign-in. */
+  readonly skinClients: Set<string>;
   readonly verification: VerifiedInteractionStore;
 }
 
@@ -81,6 +83,7 @@ async function buildHarness(trustProxy = true): Promise<Harness> {
     response_types: ['code' as const],
     token_endpoint_auth_method: 'none' as const,
   };
+  const skinClients = new Set(['first-client']);
   const provider = createCraftLoginProvider({
     adapter: createTestAdapter({
       'first-client': { ...clientBase, client_id: 'first-client', redirect_uris: [redirectUri] },
@@ -109,6 +112,9 @@ async function buildHarness(trustProxy = true): Promise<Harness> {
     logoutSource: renderLogoutPage,
     postLogoutSuccessSource: renderLogoutSuccessPage,
     renderError: renderAuthorizationError,
+    skinSessions: {
+      allowsSkinSession: (clientId: string) => Promise.resolve(skinClients.has(clientId)),
+    },
   });
   provider.proxy = true;
   const verification = new VerifiedInteractionStore();
@@ -195,7 +201,7 @@ async function buildHarness(trustProxy = true): Promise<Harness> {
     },
   });
   await server.listen({ host: '127.0.0.1', port });
-  return { createdSessions, issuer, port, server, verification };
+  return { createdSessions, issuer, port, server, skinClients, verification };
 }
 
 function authorizationRequest(issuer: string, clientId: string, acrValues?: string): URL {
@@ -348,6 +354,35 @@ describe('Identity assurance', (): void => {
     expect(idTokenClaims(strict.tokens.id_token).acr).toBe(ONLINE_ACR);
   }, 20_000);
 
+  it('verifies again when a skin session reaches a client that did not opt in', async (): Promise<void> => {
+    harness = await buildHarness();
+    harness.verification.method = 'minecraft_profile_skin';
+    const jar: CookieJar = new Map();
+    await signIn(harness, 'first-client', jar);
+
+    harness.verification.method = 'minecraft_online_mode';
+    const other = await signIn(harness, 'strict-client', jar);
+
+    expect(other.loginPrompts).toBe(1);
+    expect(idTokenClaims(other.tokens.id_token)).toMatchObject({
+      acr: ONLINE_ACR,
+      amr: ['minecraft_online_mode'],
+    });
+  }, 20_000);
+
+  it('reuses a skin session for a client that opted in', async (): Promise<void> => {
+    harness = await buildHarness();
+    harness.skinClients.add('strict-client');
+    harness.verification.method = 'minecraft_profile_skin';
+    const jar: CookieJar = new Map();
+    await signIn(harness, 'first-client', jar);
+
+    const other = await signIn(harness, 'strict-client', jar);
+
+    expect(other.loginPrompts).toBe(0);
+    expect(idTokenClaims(other.tokens.id_token).acr).toBe(SKIN_ACR);
+  }, 20_000);
+
   it('revokes the grant when an authorization code is replayed', async (): Promise<void> => {
     harness = await buildHarness();
     const walk = await walkToCallback(
@@ -451,6 +486,9 @@ describe('Developer Console authentication', (): void => {
 
   it('refuses a skin sign-in even when the browser removes acr_values', async (): Promise<void> => {
     harness = await buildHarness();
+    // Lets the forced skin session past the provider policy so the console's
+    // own amr check is what refuses it.
+    harness.skinClients.add(CONSOLE_CLIENT_ID);
     harness.verification.method = 'minecraft_profile_skin';
     const jar: CookieJar = new Map();
 
