@@ -37,7 +37,7 @@ services:
     healthcheck:
       test:
         - CMD
-        - node
+        - /nodejs/bin/node
         - -e
         - >-
           fetch('http://127.0.0.1:3000/health', {signal:AbortSignal.timeout(2000)}).then((response)

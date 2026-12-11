@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1.7
 
-FROM node:24-bookworm-slim AS base
+# Build stages use the same Debian release as the distroless runtime so native
+# modules and Prisma engines are built against the glibc and OpenSSL they run on.
+FROM node:24-trixie-slim AS base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssl \
     && rm -rf /var/lib/apt/lists/*
@@ -20,24 +22,22 @@ RUN npm run build
 FROM build AS production-dependencies
 RUN npm prune --omit=dev && npm cache clean --force
 
-FROM base AS runtime
+# Distroless ships Node.js and its shared libraries only: no shell, package
+# manager, or unrelated OS packages to carry vulnerabilities.
+FROM gcr.io/distroless/nodejs24-debian13:nonroot AS runtime
 ENV NODE_ENV=production \
     NODE_OPTIONS=--enable-source-maps
 WORKDIR /app
 
-COPY --from=production-dependencies --chown=node:node /app/node_modules ./node_modules
-COPY --from=build --chown=node:node /app/dist ./dist
-COPY --chown=node:node package.json package-lock.json prisma.config.ts ./
-COPY --chown=node:node prisma ./prisma
-COPY --chown=node:node public ./public
-COPY --chown=node:node llms.txt llms-full.txt openapi.yaml ./
-COPY --chmod=755 docker-entrypoint.sh /usr/local/bin/craftlogin-entrypoint
-# Normalize line endings: a CRLF working tree would otherwise leave a \r in the
-# shebang and the container would fail to exec its entrypoint.
-RUN sed -i 's/\r$//' /usr/local/bin/craftlogin-entrypoint
+COPY --from=production-dependencies --chown=nonroot:nonroot /app/node_modules ./node_modules
+COPY --from=build --chown=nonroot:nonroot /app/dist ./dist
+COPY --chown=nonroot:nonroot package.json package-lock.json prisma.config.ts ./
+COPY --chown=nonroot:nonroot prisma ./prisma
+COPY --chown=nonroot:nonroot public ./public
+COPY --chown=nonroot:nonroot llms.txt llms-full.txt openapi.yaml docker-entrypoint.mjs ./
 
-USER node
+USER nonroot
 EXPOSE 3000 25565
 
-ENTRYPOINT ["craftlogin-entrypoint"]
-CMD ["node", "dist/main.js"]
+ENTRYPOINT ["/nodejs/bin/node", "docker-entrypoint.mjs"]
+CMD ["dist/main.js"]
