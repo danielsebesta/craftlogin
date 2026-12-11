@@ -42,6 +42,7 @@ describe('PostgreSQL developer access', (): void => {
     const databaseClient = requireDatabase(database);
     // The last-administrator check only exists when the two granted rows are
     // the only admins; TEST_DATABASE_URL points at a disposable database.
+    // Wiping every row is why the Postgres suite runs with --no-file-parallelism.
     await databaseClient.developer.deleteMany();
     const access = new PrismaDeveloperAccessRepository(databaseClient);
     await access.grant(firstAdminUuid, 'admin');

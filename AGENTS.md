@@ -322,7 +322,8 @@ TEST_DATABASE_URL="$DATABASE_URL" npm run test:integration:postgres
 
 The Compose topology contains the combined HTTP/Minecraft application, PostgreSQL, and Redis with
 health checks and a named PostgreSQL data volume. The application image uses a multi-stage
-Dockerfile, a minimal final image, and a non-root runtime user. Its direct PID 1 composition root
+Dockerfile, a distroless final image with no shell or package manager, and a non-root runtime user;
+container commands therefore invoke `/nodejs/bin/node` directly. Its direct PID 1 composition root
 shares one Prisma client and one Redis client between the listeners. Container startup applies
 committed Prisma migrations with `prisma migrate deploy`, which is safe and idempotent; it never
 uses `migrate dev` or `db push` in production. `/health` is a readiness endpoint and must continue
