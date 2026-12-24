@@ -289,6 +289,10 @@ export class OAuthInteractionService {
     if (this.skinVerification === undefined) {
       throw new OAuthInteractionStateError('Skin verification is not available');
     }
+    // The client may have withdrawn its opt-in after the challenge started.
+    if (!(await this.allowsSkinVerification(interaction))) {
+      throw new OAuthInteractionStateError('Skin verification is not available');
+    }
     return await this.skinVerification.check(interaction.interactionId);
   }
 
@@ -400,6 +404,12 @@ export class OAuthInteractionService {
 
     let redirectTo: string;
     try {
+      if (
+        claim.method === 'minecraft_profile_skin' &&
+        !(await this.clientAcceptsSkin(interaction.clientId))
+      ) {
+        throw new OAuthInteractionStateError('Skin verification is no longer available');
+      }
       redirectTo = await this.gateway.persistVerifiedResult(
         request,
         response,
@@ -510,7 +520,11 @@ export class OAuthInteractionService {
     ) {
       return false;
     }
-    return (await this.findClient(interaction.clientId))?.skinVerificationEnabled === true;
+    return await this.clientAcceptsSkin(interaction.clientId);
+  }
+
+  private async clientAcceptsSkin(clientId: string): Promise<boolean> {
+    return (await this.findClient(clientId))?.skinVerificationEnabled === true;
   }
 
   private async releaseFailedFinalization(claim: VerificationFinalizationClaim): Promise<void> {

@@ -171,6 +171,7 @@ describe('CraftLogin OIDC provider', (): void => {
       developerSessions: {
         create: unavailable,
         list: (): Promise<never[]> => Promise.resolve([]),
+        revokeAll: (): Promise<void> => Promise.resolve(),
         revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
       },
       developers: {
@@ -550,6 +551,7 @@ describe('CraftLogin OIDC provider', (): void => {
       developerSessions: {
         create: unavailable,
         list: (): Promise<never[]> => Promise.resolve([]),
+        revokeAll: (): Promise<void> => Promise.resolve(),
         revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
       },
       developers: {

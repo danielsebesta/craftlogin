@@ -27,6 +27,8 @@ export function createLogger(level: string, destination?: DestinationStream): Lo
         '*.minecraftAccessToken',
         '*.microsoftAccessToken',
         '*.password',
+        // Node attaches the raw request, cookies included, to HTTP parser errors.
+        '*.rawPacket',
         '*.refreshToken',
         '*.refresh_token',
         '*.RpsTicket',
@@ -60,6 +62,7 @@ export function createLogger(level: string, destination?: DestinationStream): Lo
         'microsoftAccessToken',
         'password',
         'query',
+        'rawPacket',
         'refreshToken',
         'refresh_token',
         'RpsTicket',

@@ -2,6 +2,7 @@ import type { FastifyBaseLogger, FastifyInstance, FastifyReply } from 'fastify';
 import type { Redis } from 'ioredis';
 import { z } from 'zod';
 
+import { CONSOLE_CLIENT_ID } from '../developers/console-client.js';
 import { LastAdministratorError, OwnerAccessError } from '../developers/developer-repository.js';
 import { english } from '../locales/en.js';
 import { RedisOidcAdapter } from '../oauth/redis-oidc-adapter.js';
@@ -24,6 +25,7 @@ import {
   type ConnectedServiceView,
 } from './account-page.js';
 import type { DeveloperAccessRepository } from '../developers/developer-repository.js';
+import type { DeveloperSessionService } from '../developers/session-service.js';
 import type { CurrentUserLookup } from './current-user.js';
 import { ApiError } from './errors.js';
 import { PAGE_CONTENT_SECURITY_POLICY } from './page-csp.js';
@@ -111,6 +113,7 @@ export interface AccountRoutesOptions {
   readonly cookieKeys: readonly string[];
   readonly database: AccountTokenStore;
   readonly developers: Pick<DeveloperAccessRepository, 'revoke'>;
+  readonly developerSessions: Pick<DeveloperSessionService, 'revokeAll'>;
   readonly logger: Pick<FastifyBaseLogger, 'info' | 'warn'>;
   readonly redis: Pick<Redis, 'eval' | 'get'>;
   readonly users: CurrentUserLookup;
@@ -186,6 +189,10 @@ export function registerAccountRoutes(
         where: { clientId: client, userUuid: session.accountId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
+      // The console keeps its own sessions, which outlive the grant they started from.
+      if (client === CONSOLE_CLIENT_ID) {
+        await options.developerSessions.revokeAll(session.accountId);
+      }
       options.logger.info(
         { clientId: client, removed: removed.count, userUuid: session.accountId },
         'Account revoked application authorizations',
@@ -224,6 +231,7 @@ export function registerAccountRoutes(
           'Account deletion kept a protected developer role',
         );
       }
+      await options.developerSessions.revokeAll(session.accountId);
       await options.database.oidcGrant.updateMany({
         where: { userUuid: session.accountId, revokedAt: null },
         data: { revokedAt: new Date() },

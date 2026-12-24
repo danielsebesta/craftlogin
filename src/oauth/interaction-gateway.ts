@@ -161,6 +161,8 @@ export class ProviderInteractionGateway implements OAuthInteractionGateway {
       );
     }
 
+    await this.requireRegisteredRedirect(interaction);
+
     const grant =
       context.grantId === undefined
         ? new this.provider.Grant({
@@ -203,6 +205,18 @@ export class ProviderInteractionGateway implements OAuthInteractionGateway {
     }
   }
 
+  // A redirect URI can be removed while the player is still verifying, and the
+  // provider does not check it again when it resumes the request.
+  private async requireRegisteredRedirect(interaction: InteractionDetails): Promise<void> {
+    const redirectUri = interaction.params['redirect_uri'];
+    const clientId = interaction.params['client_id'];
+    const client =
+      typeof clientId === 'string' ? await this.provider.Client.find(clientId) : undefined;
+    if (typeof redirectUri !== 'string' || client?.redirectUriAllowed(redirectUri) !== true) {
+      throw new OAuthInteractionStateError('The redirect URI is no longer registered');
+    }
+  }
+
   public async persistVerifiedResult(
     request: IncomingMessage,
     response: ServerResponse,
@@ -232,6 +246,17 @@ export class ProviderInteractionGateway implements OAuthInteractionGateway {
       throw new OAuthInteractionStateError(
         'The completed authentication method does not satisfy the authorization request',
       );
+    }
+
+    await this.requireRegisteredRedirect(interaction);
+    // The provider checked the hint's signature when the request started, before
+    // it knew who would sign in.
+    const hintedSubject = subjectOfHint(interaction.params['id_token_hint']);
+    if (hintedSubject !== undefined && hintedSubject !== player.uuid) {
+      return await this.provider.interactionResult(request, response, {
+        error: 'login_required',
+        error_description: 'A different player signed in than the application asked for.',
+      });
     }
 
     const grant = new this.provider.Grant({
@@ -279,6 +304,22 @@ function authenticationContextForMethod(method: VerificationMethod): string {
       return MINECRAFT_PROFILE_SKIN_ACR;
     case 'microsoft_oauth':
       return MICROSOFT_OAUTH_ACR;
+  }
+}
+
+const hintClaimsSchema = z.object({ sub: z.string() });
+
+function subjectOfHint(hint: unknown): string | undefined {
+  if (typeof hint !== 'string') {
+    return undefined;
+  }
+  try {
+    const claims: unknown = JSON.parse(
+      Buffer.from(hint.split('.')[1] ?? '', 'base64url').toString('utf8'),
+    );
+    return hintClaimsSchema.parse(claims).sub;
+  } catch (error: unknown) {
+    throw new OAuthInteractionStateError('The ID token hint is not readable', { cause: error });
   }
 }
 

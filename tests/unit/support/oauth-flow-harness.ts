@@ -82,6 +82,7 @@ export class VerifiedInteractionStore {
   public method: VerificationMethod = 'microsoft_oauth';
   public verified = false;
   public confirmCode: string | undefined;
+  public playerUuid = accountId;
   private claimed = false;
 
   public allocate(interactionId: string): Promise<string> {
@@ -108,7 +109,7 @@ export class VerifiedInteractionStore {
         claimId: 'finalization-claim',
         interactionKey: 'interaction-key',
         method: this.method,
-        player: { uuid: accountId, username: 'VerifiedPlayer' },
+        player: { uuid: this.playerUuid, username: 'VerifiedPlayer' },
         resolvedAt: '2026-09-06T12:00:00.000Z',
       },
     });
@@ -152,13 +153,14 @@ export class VerifiedInteractionStore {
   }
 }
 
-export function createTestAdapter(clients: Record<string, AdapterPayload>): AdapterFactory {
-  const state: StoredAdapterState = {
-    records: new Map(
-      Object.entries(clients).map(([clientId, payload]) => [`Client:${clientId}`, payload]),
-    ),
-    uidIndexes: new Map(),
-  };
+export function createTestAdapter(
+  clients: Record<string, AdapterPayload>,
+  records = new Map<string, AdapterPayload>(),
+): AdapterFactory {
+  for (const [clientId, payload] of Object.entries(clients)) {
+    records.set(`Client:${clientId}`, payload);
+  }
+  const state: StoredAdapterState = { records, uidIndexes: new Map() };
   return (model: string): Adapter => new TestMemoryAdapter(model, state);
 }
 

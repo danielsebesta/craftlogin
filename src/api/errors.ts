@@ -6,6 +6,7 @@ import { getErrorKind } from '../logging/error-kind.js';
 import { OAuthInteractionStateError } from '../oauth/interaction-gateway.js';
 import { VerificationStateError } from '../verification/redis-verification-store.js';
 import { SkinVerificationStateError } from '../verification/redis-skin-verification-store.js';
+import { applyBaselineSecurityHeaders } from './security-headers.js';
 
 export type ApiErrorCode =
   | 'bad_request'
@@ -72,6 +73,25 @@ export function registerErrorHandling(server: FastifyInstance): void {
       await sendError(reply, 500, 'internal_error', english.api.errors.internal);
     },
   );
+}
+
+/** Router failures happen before any hook runs, so the security headers are set here. */
+export function sendFrameworkError(
+  error: Error,
+  _request: FastifyRequest,
+  reply: FastifyReply,
+): void {
+  applyBaselineSecurityHeaders(reply.raw);
+  const statusCode = getClientErrorStatus(error) ?? 500;
+  void reply
+    .status(statusCode)
+    .headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+    .send({
+      error:
+        statusCode === 500
+          ? { code: 'internal_error', message: english.api.errors.internal }
+          : { code: 'bad_request', message: english.api.errors.badRequest },
+    });
 }
 
 function isValidationError(error: Error): boolean {

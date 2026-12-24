@@ -45,6 +45,10 @@ HTTP port is loopback-bound by default (`HTTP_BIND_ADDRESS=127.0.0.1`). Keep
 a controlled proxy with no untrusted direct path. The proxy must overwrite forwarded headers. The
 OIDC bridge uses Fastify's validated client address and scheme.
 
+Let the proxy buffer request bodies, or give them a read timeout, and limit connections per client.
+The application closes a request that is not fully received within 60 seconds and accepts at most
+128 KiB per body and 4,096 connections, but the proxy is the better place to stop slow clients.
+
 ### Redis and PostgreSQL
 
 Authentication Redis has a 320 MiB `noeviction` budget in a 512 MiB container. A separate
@@ -67,7 +71,8 @@ Token/PAR/introspection/revocation share 6,000 admitted requests/minute across r
 1,200/minute source-address limit; rejected source traffic does not drain the shared allowance.
 Authorization and public OIDC routes have independent 2,400/minute source limits. Polling is limited
 per interaction and source address, with a coarse 30,000/minute source ceiling, so users behind one
-NAT do not share a 120/minute bucket. Argon2 runs at most four jobs with 32 waiting per process.
+NAT do not share a 120/minute bucket. Argon2 runs at most four jobs with 32 waiting per process, and
+one address may hold at most 16 of those places; overload answers `503 temporarily_unavailable`.
 Avatar rendering runs two jobs with 32 waiting; at most 256 distinct avatar requests are in flight.
 Public upstream requests are deduplicated, bounded to eight active and 32 waiting per
 provider/client, size limited, and use short backoff on failure. Redirects are rejected, including
@@ -81,7 +86,22 @@ waits. Include sustained traffic for at least 15 minutes and verify recovery aft
 regressions cover 800 simultaneous polling interactions and bounded work admission; they do not
 measure end-to-end production capacity or Microsoft/Mojang quotas.
 
+Avatar, skin and profile routes share 300 requests/minute per source address, besides their own
+limits. Anonymous lookups send Mojang at most 300 requests/minute per process and origin. Skin
+verification uses a separate client, so that traffic cannot put it into a cooldown. Mojang still
+sees one source address for both.
+
 ## Upgrade notes
+
+### Security migration (2026-12-24)
+
+Apply `20261224160000_app_revision` (additive). Things that change for users and clients:
+
+- `/account` needs a join or Microsoft sign-in. A skin sign-in no longer opens it.
+- Authorization parameters are limited to 2,048 characters each and 6,144 in total.
+- A client whose secret cannot be checked because of overload gets `503` instead of `401`.
+- The seeded Developer Console client can no longer be edited or deleted.
+- `NODE_ENV=development` with a public `OIDC_ISSUER` refuses to start without `OIDC_COOKIE_KEYS`.
 
 ### Security migration (2026-10-30)
 

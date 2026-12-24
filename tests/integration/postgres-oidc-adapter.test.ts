@@ -178,7 +178,7 @@ describe('PostgresRefreshTokenAdapter', (): void => {
     expect(stored.clientSecretHash).not.toBe(registered.clientSecret);
     expect(stored.clientSecretHash).toMatch(/^\$argon2id\$/u);
     await expect(
-      verifyClientSecret(stored.clientSecretHash ?? '', registered.clientSecret),
+      verifyClientSecret(stored.clientSecretHash ?? '', registered.clientSecret, '203.0.113.7'),
     ).resolves.toBe(true);
   });
 });

@@ -526,7 +526,7 @@ describe('HttpSkinStore', (): void => {
   });
 
   it('uses a stale valid image when the texture service is unavailable', async (): Promise<void> => {
-    const body = Buffer.from([1, 2, 3]);
+    const body = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
     const cache: MinecraftCache = {
       read: (): Promise<{ fetchedAt: number; value: string }> =>
         Promise.resolve({ fetchedAt: 0, value: body.toString('base64') }),

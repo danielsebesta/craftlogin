@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import { MICROSOFT_OAUTH_ACR, MINECRAFT_ONLINE_MODE_ACR } from '../oauth/constants.js';
 import type { VerificationMethod } from '../verification/types.js';
+import { CONSOLE_SOURCE_HEADER, signConsoleSource } from './console-exchange-source.js';
 
 // The console can rewrite any client's redirect URIs, so it accepts only methods
 // that reach the player directly. A skin marker can be planted through phishing.
@@ -81,6 +82,7 @@ export async function exchangeConsoleCode(
   endpoints: ConsoleOidcEndpoints,
   code: string,
   verifier: string,
+  visitorAddress: string,
 ): Promise<ConsoleTokens> {
   const fetchImplementation = endpoints.fetchImplementation ?? fetch;
   let response: Response;
@@ -93,7 +95,11 @@ export async function exchangeConsoleCode(
         grant_type: 'authorization_code',
         redirect_uri: endpoints.redirectUri,
       }).toString(),
-      headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+      headers: {
+        accept: 'application/json',
+        'content-type': 'application/x-www-form-urlencoded',
+        [CONSOLE_SOURCE_HEADER]: signConsoleSource(visitorAddress),
+      },
       method: 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
@@ -146,12 +152,17 @@ export function assertConsoleAuthentication(idToken: string, subject: string): v
 export async function fetchConsoleSubject(
   endpoints: ConsoleOidcEndpoints,
   accessToken: string,
+  visitorAddress: string,
 ): Promise<string> {
   const fetchImplementation = endpoints.fetchImplementation ?? fetch;
   let response: Response;
   try {
     response = await fetchImplementation(endpoints.userInfoEndpoint, {
-      headers: { accept: 'application/json', authorization: `Bearer ${accessToken}` },
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${accessToken}`,
+        [CONSOLE_SOURCE_HEADER]: signConsoleSource(visitorAddress),
+      },
       redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });

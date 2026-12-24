@@ -239,11 +239,11 @@ describe('Developer Console OIDC client', (): void => {
     });
     const scoped = { ...endpoints, fetchImplementation };
 
-    await expect(exchangeConsoleCode(scoped, 'code', 'verifier')).resolves.toEqual({
+    await expect(exchangeConsoleCode(scoped, 'code', 'verifier', '203.0.113.7')).resolves.toEqual({
       accessToken: 'console-token',
       idToken: 'console-id-token',
     });
-    await expect(fetchConsoleSubject(scoped, 'console-token')).resolves.toBe(
+    await expect(fetchConsoleSubject(scoped, 'console-token', '203.0.113.7')).resolves.toBe(
       '123e4567-e89b-42d3-a456-426614174000',
     );
     expect(calls).toEqual([scoped.tokenEndpoint, scoped.userInfoEndpoint]);
@@ -257,9 +257,9 @@ describe('Developer Console OIDC client', (): void => {
       ),
     };
 
-    await expect(exchangeConsoleCode(scoped, 'code', 'verifier')).rejects.toBeInstanceOf(
-      ConsoleOidcError,
-    );
+    await expect(
+      exchangeConsoleCode(scoped, 'code', 'verifier', '203.0.113.7'),
+    ).rejects.toBeInstanceOf(ConsoleOidcError);
   });
 
   it('accepts only sign-in methods that reach the player', (): void => {
@@ -292,19 +292,23 @@ describe('Developer Console OIDC client', (): void => {
       ...endpoints,
       fetchImplementation: stubFetch(() => new Response('no', { status: 500 })),
     };
-    await expect(exchangeConsoleCode(failing, 'code', 'verifier')).rejects.toBeInstanceOf(
+    await expect(
+      exchangeConsoleCode(failing, 'code', 'verifier', '203.0.113.7'),
+    ).rejects.toBeInstanceOf(ConsoleOidcError);
+    await expect(fetchConsoleSubject(failing, 'token', '203.0.113.7')).rejects.toBeInstanceOf(
       ConsoleOidcError,
     );
-    await expect(fetchConsoleSubject(failing, 'token')).rejects.toBeInstanceOf(ConsoleOidcError);
 
     const malformed = {
       ...endpoints,
       fetchImplementation: stubFetch(() => Response.json({ unexpected: true })),
     };
-    await expect(exchangeConsoleCode(malformed, 'code', 'verifier')).rejects.toBeInstanceOf(
+    await expect(
+      exchangeConsoleCode(malformed, 'code', 'verifier', '203.0.113.7'),
+    ).rejects.toBeInstanceOf(ConsoleOidcError);
+    await expect(fetchConsoleSubject(malformed, 'token', '203.0.113.7')).rejects.toBeInstanceOf(
       ConsoleOidcError,
     );
-    await expect(fetchConsoleSubject(malformed, 'token')).rejects.toBeInstanceOf(ConsoleOidcError);
   });
 });
 

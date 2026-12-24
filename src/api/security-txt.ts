@@ -7,7 +7,7 @@ import { securityTxtRouteSchema } from './schemas.js';
 // must be moved forward whenever this file is touched.
 const SECURITY_TXT = [
   'Contact: https://github.com/danielsebesta/craftlogin/security/advisories/new',
-  'Expires: 2027-01-01T00:00:00.000Z',
+  'Expires: 2027-12-01T00:00:00.000Z',
   'Preferred-Languages: en, cs',
 ].join('\n');
 

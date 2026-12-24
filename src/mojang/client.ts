@@ -7,6 +7,8 @@ import type { CachedValue, MinecraftCache } from './cache.js';
 import { canonicalMinecraftUuid, stripMinecraftUuidDashes } from './uuid.js';
 
 const USER_AGENT = 'CraftLogin/0.1 (+https://github.com/danielsebesta/craftlogin)';
+// Mojang does not publish its quota. This is well above normal cached avatar traffic.
+export const PUBLIC_MOJANG_REQUESTS_PER_MINUTE = 300;
 const PLAYER_NAME_PATTERN = /^[A-Za-z0-9_]{3,16}$/u;
 // Mojang texture ids are 64-nibble hex values with leading zeros stripped, so
 // observed lengths vary below 64 (e.g. a hash starting with 0 is 63 chars).
@@ -31,6 +33,7 @@ const profileKeysSchema = z.object({
   profilePropertyKeys: z.array(z.object({ publicKey: z.string() })),
 });
 const texturesPayloadSchema = z.object({
+  profileId: z.string().optional(),
   textures: z
     .object({
       CAPE: z
@@ -68,6 +71,8 @@ export interface MinecraftSkinTexture {
 }
 
 export interface MinecraftPlayerLookup {
+  /** Skips the name cache, for decisions that must not follow a name to its previous holder. */
+  findFreshProfileByName?(username: string): Promise<MinecraftPlayerProfile | undefined>;
   findProfileByName(username: string): Promise<MinecraftPlayerProfile | undefined>;
   findProfileById(uuid: string): Promise<MinecraftPlayerProfileWithSkin | undefined>;
 }
@@ -98,6 +103,7 @@ export interface HttpMojangClientOptions {
   readonly profileByIdUrl?: string;
   readonly profileByNameUrl?: string;
   readonly profileKeysUrl?: string;
+  readonly requestsPerMinute?: number;
   readonly staleTtlSeconds?: number;
   readonly timeoutMs?: number;
 }
@@ -117,7 +123,11 @@ export class HttpMojangClient implements MinecraftPlayerLookup, FreshMinecraftPl
 
   public constructor(options: HttpMojangClientOptions) {
     this.cache = options.cache;
-    this.fetchImplementation = createPublicFetch(options.fetch ?? globalThis.fetch);
+    this.fetchImplementation = createPublicFetch(options.fetch ?? globalThis.fetch, {
+      ...(options.requestsPerMinute === undefined
+        ? {}
+        : { requestsPerMinute: options.requestsPerMinute }),
+    });
     this.freshTtlMs = (options.freshTtlSeconds ?? 60 * 60) * 1_000;
     this.keysTtlSeconds = options.keysTtlSeconds ?? 60 * 60;
     this.logger = options.logger;
@@ -165,6 +175,20 @@ export class HttpMojangClient implements MinecraftPlayerLookup, FreshMinecraftPl
     }
   }
 
+  public async findFreshProfileByName(
+    username: string,
+  ): Promise<MinecraftPlayerProfile | undefined> {
+    const normalized = username.trim();
+    if (!PLAYER_NAME_PATTERN.test(normalized)) {
+      return undefined;
+    }
+    const payload = await this.fetchJson(
+      `${this.profileByNameUrl}${encodeURIComponent(normalized)}`,
+      true,
+    );
+    return payload === undefined ? undefined : profileFromNamePayload(payload);
+  }
+
   public async findProfileById(uuid: string): Promise<MinecraftPlayerProfileWithSkin | undefined> {
     const canonical = canonicalMinecraftUuid(uuid);
     if (canonical === undefined) {
@@ -209,21 +233,33 @@ export class HttpMojangClient implements MinecraftPlayerLookup, FreshMinecraftPl
       `${this.profileByIdUrl}${stripMinecraftUuidDashes(canonical)}?unsigned=false`,
       true,
     );
-    return payload === undefined
-      ? undefined
-      : await this.profileFromSessionPayload(payload, canonical);
+    if (payload === undefined) {
+      return undefined;
+    }
+    const profile = await this.profileFromSessionPayload(payload, canonical);
+    // Cached reads must not fall back to a name or skin older than this answer.
+    // The cache is optional: losing it never fails a verification.
+    await this.cache
+      .write(`profile-by-id:${canonical}`, profile, this.staleTtlSeconds)
+      .catch((error: unknown): void => {
+        this.logger?.warn({ errorKind: errorKind(error) }, 'Minecraft profile was not cached');
+      });
+    return profile;
   }
 
   private async profileFromSessionPayload(
     payload: unknown,
-    fallbackUuid: string,
+    requestedUuid: string,
   ): Promise<MinecraftPlayerProfileWithSkin> {
     const parsed = sessionProfileSchema.safeParse(payload);
     if (!parsed.success) {
       throw new MinecraftUnavailableError('Minecraft returned an unexpected session payload');
     }
-    const uuid = canonicalMinecraftUuid(parsed.data.id) ?? fallbackUuid;
-    const textures = await this.readTextures(parsed.data.properties ?? []);
+    const uuid = canonicalMinecraftUuid(parsed.data.id);
+    if (uuid !== requestedUuid) {
+      throw new MinecraftUnavailableError('Minecraft returned a different profile');
+    }
+    const textures = await this.readTextures(parsed.data.properties ?? [], requestedUuid);
     return {
       uuid,
       username: parsed.data.name,
@@ -234,6 +270,7 @@ export class HttpMojangClient implements MinecraftPlayerLookup, FreshMinecraftPl
 
   private async readTextures(
     properties: readonly z.infer<typeof texturePropertySchema>[],
+    requestedUuid: string,
   ): Promise<{ readonly cape?: MinecraftCapeTexture; readonly skin?: MinecraftSkinTexture }> {
     const textures = properties.find(
       (property): boolean => property.name === 'textures' && property.signature !== undefined,
@@ -254,6 +291,11 @@ export class HttpMojangClient implements MinecraftPlayerLookup, FreshMinecraftPl
     });
     if (!verified) {
       throw new MinecraftSignatureError('Minecraft texture signature could not be verified');
+    }
+    // The signature covers the payload, so its profile id must match as well.
+    const signedFor = signedProfileId(textures.value);
+    if (signedFor !== undefined && signedFor !== requestedUuid) {
+      throw new MinecraftSignatureError('Minecraft texture signature belongs to another profile');
     }
 
     const skin = textureFromValue(textures.value);
@@ -278,14 +320,12 @@ export class HttpMojangClient implements MinecraftPlayerLookup, FreshMinecraftPl
       if (!parsed.success) {
         throw new MinecraftUnavailableError('Minecraft returned unexpected profile keys');
       }
+      const keys = readableKeys(parsed.data);
+      if (keys.length === 0) {
+        throw new MinecraftUnavailableError('Minecraft returned no usable profile keys');
+      }
       await this.cache.write(key, parsed.data, this.keysTtlSeconds);
-      return parsed.data.profilePropertyKeys.map((entry): KeyObject =>
-        createPublicKey({
-          format: 'der',
-          key: Buffer.from(entry.publicKey, 'base64'),
-          type: 'spki',
-        }),
-      );
+      return keys;
     } catch (error: unknown) {
       if (cached !== undefined) {
         const stale = this.keysFromCache(cached, true);
@@ -309,9 +349,8 @@ export class HttpMojangClient implements MinecraftPlayerLookup, FreshMinecraftPl
     if (!parsed.success) {
       return undefined;
     }
-    return parsed.data.profilePropertyKeys.map((entry): KeyObject =>
-      createPublicKey({ format: 'der', key: Buffer.from(entry.publicKey, 'base64'), type: 'spki' }),
-    );
+    const keys = readableKeys(parsed.data);
+    return keys.length === 0 ? undefined : keys;
   }
 
   private readFreshProfile(cached: CachedValue | undefined): MinecraftPlayerProfile | undefined {
@@ -422,8 +461,30 @@ function profileFromNamePayload(payload: unknown): MinecraftPlayerProfile | unde
   return uuid === undefined ? undefined : { uuid, username: parsed.data.name };
 }
 
+// One malformed entry must not disable the valid keys beside it.
+function readableKeys(payload: z.infer<typeof profileKeysSchema>): readonly KeyObject[] {
+  return payload.profilePropertyKeys.flatMap((entry): KeyObject[] => {
+    try {
+      return [
+        createPublicKey({
+          format: 'der',
+          key: Buffer.from(entry.publicKey, 'base64'),
+          type: 'spki',
+        }),
+      ];
+    } catch {
+      return [];
+    }
+  });
+}
+
+function signedProfileId(value: string): string | undefined {
+  const profileId = decodeTexturesPayload(value)?.profileId;
+  return profileId === undefined ? undefined : canonicalMinecraftUuid(profileId);
+}
+
 function textureFromValue(value: string): MinecraftSkinTexture | undefined {
-  const skin = decodeTexturesPayload(value)?.SKIN;
+  const skin = decodeTexturesPayload(value)?.textures?.SKIN;
   if (skin === undefined) {
     return undefined;
   }
@@ -434,7 +495,7 @@ function textureFromValue(value: string): MinecraftSkinTexture | undefined {
 }
 
 function capeFromValue(value: string): MinecraftCapeTexture | undefined {
-  const cape = decodeTexturesPayload(value)?.CAPE;
+  const cape = decodeTexturesPayload(value)?.textures?.CAPE;
   if (cape === undefined) {
     return undefined;
   }
@@ -442,9 +503,7 @@ function capeFromValue(value: string): MinecraftCapeTexture | undefined {
   return hash === undefined ? undefined : { hash };
 }
 
-function decodeTexturesPayload(
-  value: string,
-): z.infer<typeof texturesPayloadSchema>['textures'] | undefined {
+function decodeTexturesPayload(value: string): z.infer<typeof texturesPayloadSchema> | undefined {
   let decoded: unknown;
   try {
     decoded = JSON.parse(Buffer.from(value, 'base64').toString('utf8'));
@@ -452,7 +511,7 @@ function decodeTexturesPayload(
     return undefined;
   }
   const parsed = texturesPayloadSchema.safeParse(decoded);
-  return parsed.success ? parsed.data.textures : undefined;
+  return parsed.success ? parsed.data : undefined;
 }
 
 function textureHashFromUrl(rawUrl: string): string | undefined {

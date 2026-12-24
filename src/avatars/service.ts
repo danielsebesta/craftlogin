@@ -37,6 +37,8 @@ import {
 const RENDER_CACHE_SECONDS = 24 * 60 * 60;
 const CAPE_CACHE_SECONDS = 60 * 60;
 const CAPE_MISSING_CACHE_SECONDS = 10 * 60;
+// Long enough to keep a dead provider from delaying every render, short enough to recover.
+const CAPE_FAILURE_CACHE_SECONDS = 60;
 // Bump whenever the pixel output changes so stale renders are never served.
 const RENDERER_VERSION = 'v17';
 // Views that show the worn cape must key it into the render cache identity.
@@ -262,9 +264,14 @@ export class CachedAvatarService implements AvatarService {
     };
 
     if (provider === 'any') {
+      // Third-party providers are best effort: one being down must not hide a cape
+      // another has, nor turn "no cape" into an error.
       for (const candidate of SPECIFIC_CAPE_PROVIDERS) {
         const result = await this.resolveSpecificCape(profile, identity, candidate);
-        if (result.status === 'found' || result.status === 'unavailable') {
+        if (
+          result.status === 'found' ||
+          (result.status === 'unavailable' && candidate === 'mojang')
+        ) {
           return result;
         }
       }
@@ -308,7 +315,9 @@ export class CachedAvatarService implements AvatarService {
     if (result.status !== 'found') {
       return { status: result.status === 'failed' ? 'unavailable' : 'not-found' };
     }
-    return foundRenderedImage(result.body, `cape:${provider}:${identity.canonicalUuid}`);
+    // The player can change this cape while the URL stays the same, so the tag names the bytes.
+    const digest = createHash('sha256').update(result.body).digest('base64url');
+    return foundRenderedImage(result.body, `cape:${provider}:${digest}`);
   }
 
   public async render(
@@ -629,20 +638,24 @@ export class CachedAvatarService implements AvatarService {
       this.logFailure(error, `read-${provider}-cape-cache`);
     }
 
+    const rememberMiss = async (seconds: number): Promise<void> => {
+      try {
+        await this.options.cache.write(missingKey, '1', seconds);
+      } catch (error: unknown) {
+        this.logFailure(error, `write-${provider}-cape-missing-cache`);
+      }
+    };
     let body: Buffer | undefined;
     try {
       body = await fetchThirdPartyCape(provider, identity, this.publicFetch);
     } catch (error: unknown) {
       this.logFailure(error, `fetch-${provider}-cape`);
+      await rememberMiss(CAPE_FAILURE_CACHE_SECONDS);
       return { status: 'failed' };
     }
 
     if (body === undefined) {
-      try {
-        await this.options.cache.write(missingKey, '1', CAPE_MISSING_CACHE_SECONDS);
-      } catch (error: unknown) {
-        this.logFailure(error, `write-${provider}-cape-missing-cache`);
-      }
+      await rememberMiss(CAPE_MISSING_CACHE_SECONDS);
       return { status: 'missing' };
     }
 

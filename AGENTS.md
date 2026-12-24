@@ -381,3 +381,19 @@ of the work tree.
   timeout.
 - Do not add an `uncaughtException` handler to hide a failure; fail fast and let the restart policy
   act.
+
+## Assurance and capacity invariants (2026-12-24)
+
+- First-party surfaces that act on the whole account (`/account`, the Developer Console) require an
+  online-mode or Microsoft session. Any new consumer of the provider session must check `acr`.
+- Every authorization parameter is length-bounded before storage, and `RedisOidcAdapter` refuses
+  oversized records of the models anonymous requests create. Bound bytes, not only request counts.
+- Overload is never reported as a wrong credential, and one source may hold only part of the Argon2
+  queue. Do not cap by client id alone: the id is public.
+- Console token exchanges are charged to the visitor's address, never to loopback.
+- An approval names the application revision the administrator saw. Every write that changes
+  redirect URIs or the icon, including its removal, increments the revision.
+- The seeded console client is not editable or removable through the console or the API.
+- Verification uses its own Mojang client; anonymous lookups have a per-minute upstream allowance.
+- Removing developer access or deleting an account revokes all of that user's console sessions.
+- Request targets are reduced to origin form before routing, so only the issuer names the host.

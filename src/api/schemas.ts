@@ -1142,8 +1142,9 @@ export const developerAppVerificationDecisionRouteSchema: FastifySchema = {
     properties: {
       csrfToken: csrfFormProperty,
       decision: { enum: ['approve', 'reject', 'revoke'], type: 'string' },
+      revision: { pattern: '^\\d{1,9}$', type: 'string' },
     },
-    required: ['csrfToken', 'decision'],
+    required: ['csrfToken', 'decision', 'revision'],
     type: 'object',
   },
   hide: true,

@@ -13,10 +13,12 @@ import { CONSOLE_CLIENT_ID } from './console-client.js';
 import { containsOnlyDisplayCharacters } from './display-text.js';
 
 const appIdSchema = z.uuid();
+const appRevisionSchema = z.int().nonnegative();
 const VERIFICATION_NOTE_MAX_LENGTH = 500;
 // The label vouches for a reviewed application, so changing where sign-ins land
 // or how the app presents itself sends it back through review.
-const CLEARED_VERIFICATION = {
+const REVIEWED_CONTENT_CHANGED = {
+  revision: { increment: 1 },
   verificationNote: null,
   verificationRequestedAt: null,
   verifiedAt: null,
@@ -60,6 +62,7 @@ export interface ManagedApp {
   readonly name: string;
   readonly ownerUuid?: string;
   readonly redirectUris: readonly string[];
+  readonly revision: number;
   readonly skinVerificationEnabled: boolean;
   readonly verification: AppVerificationStatus;
   readonly verificationNote?: string;
@@ -68,6 +71,7 @@ export interface ManagedApp {
 
 export interface AppManager {
   list(actorUuid: string, actorRole: DeveloperRole): Promise<readonly ManagedApp[]>;
+  /** The console client cannot be removed or edited: that would break console sign-in. */
   remove(appId: string, actorUuid: string, actorRole: DeveloperRole): Promise<boolean>;
   removeIcon(appId: string, actorUuid: string, actorRole: DeveloperRole): Promise<boolean>;
   /**
@@ -104,9 +108,11 @@ export interface AppManager {
     actorUuid: string,
     note: string | undefined,
   ): Promise<AppVerificationOutcome>;
+  /** `revision` is the one the administrator saw; a decision about an older one is refused. */
   decideVerification(
     appId: string,
     decision: AppVerificationDecision,
+    revision: number,
   ): Promise<AppVerificationOutcome>;
   setIcon(
     appId: string,
@@ -135,6 +141,7 @@ export class PrismaAppManager implements AppManager {
         name: true,
         ownerUuid: true,
         redirectUris: true,
+        revision: true,
         skinVerificationEnabled: true,
         verificationNote: true,
         verificationRequestedAt: true,
@@ -158,11 +165,15 @@ export class PrismaAppManager implements AppManager {
     const parsedIcon = appIconSchema.parse(icon);
     const updated = await this.database.app.updateMany({
       data: {
-        ...CLEARED_VERIFICATION,
+        ...REVIEWED_CONTENT_CHANGED,
         iconHash: parsedIcon.hash,
         iconPng: Uint8Array.from(parsedIcon.png),
       },
-      where: { id, ...(role === 'admin' ? {} : { ownerUuid: uuid }) },
+      where: {
+        clientId: { not: CONSOLE_CLIENT_ID },
+        id,
+        ...(role === 'admin' ? {} : { ownerUuid: uuid }),
+      },
     });
     return updated.count === 1;
   }
@@ -177,8 +188,9 @@ export class PrismaAppManager implements AppManager {
     const role = developerRoleSchema.parse(actorRole);
     // The iconPng condition makes a double removal a no-op.
     const updated = await this.database.app.updateMany({
-      data: { iconHash: null, iconPng: null },
+      data: { ...REVIEWED_CONTENT_CHANGED, iconHash: null, iconPng: null },
       where: {
+        clientId: { not: CONSOLE_CLIENT_ID },
         iconPng: { not: null },
         id,
         ...(role === 'admin' ? {} : { ownerUuid: uuid }),
@@ -197,6 +209,7 @@ export class PrismaAppManager implements AppManager {
     const role = developerRoleSchema.parse(actorRole);
     const removed = await this.database.app.deleteMany({
       where: {
+        clientId: { not: CONSOLE_CLIENT_ID },
         id,
         ...(role === 'admin' ? {} : { ownerUuid: uuid }),
       },
@@ -215,8 +228,12 @@ export class PrismaAppManager implements AppManager {
     const role = developerRoleSchema.parse(actorRole);
     const uris = redirectUriListSchema.parse(redirectUris);
     const updated = await this.database.app.updateMany({
-      data: { ...CLEARED_VERIFICATION, redirectUris: uris },
-      where: { id, ...(role === 'admin' ? {} : { ownerUuid: uuid }) },
+      data: { ...REVIEWED_CONTENT_CHANGED, redirectUris: uris },
+      where: {
+        clientId: { not: CONSOLE_CLIENT_ID },
+        id,
+        ...(role === 'admin' ? {} : { ownerUuid: uuid }),
+      },
     });
     return updated.count === 1;
   }
@@ -284,14 +301,17 @@ export class PrismaAppManager implements AppManager {
   public async decideVerification(
     appId: string,
     decision: AppVerificationDecision,
+    revision: number,
   ): Promise<AppVerificationOutcome> {
     const id = appIdSchema.parse(appId);
     const parsedDecision = appVerificationDecisionSchema.parse(decision);
-    // An exact starting state keeps a stale console page from re-deciding an application.
+    const reviewed = appRevisionSchema.parse(revision);
+    // An exact starting state and revision keep a stale console page from deciding an
+    // application that changed after the administrator loaded it.
     const decisionWrite = verificationWrite(parsedDecision);
     const decided = await this.database.app.updateMany({
       data: decisionWrite.data,
-      where: { id, ...decisionWrite.where },
+      where: { id, revision: reviewed, ...decisionWrite.where },
     });
     return decided.count === 1 ? 'applied' : 'unavailable';
   }
@@ -337,6 +357,7 @@ interface StoredApp {
   readonly name: string;
   readonly ownerUuid: string | null;
   readonly redirectUris: readonly string[];
+  readonly revision: number;
   readonly skinVerificationEnabled: boolean;
   readonly verificationNote: string | null;
   readonly verificationRequestedAt: Date | null;
@@ -353,6 +374,7 @@ function toManagedApp(app: StoredApp): ManagedApp {
     name: app.name,
     ...(app.ownerUuid === null ? {} : { ownerUuid: app.ownerUuid }),
     redirectUris: app.redirectUris,
+    revision: app.revision,
     skinVerificationEnabled: app.skinVerificationEnabled,
     verification: verificationStatusOf(app),
     ...(app.verificationNote === null ? {} : { verificationNote: app.verificationNote }),

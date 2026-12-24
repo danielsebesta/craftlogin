@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { DeveloperAuthentication } from '../../src/api/developer-authentication.js';
 import { ApiError } from '../../src/api/errors.js';
 import { escapeHtml } from '../../src/api/html.js';
+import { developerCallbackRateLimit } from '../../src/api/rate-limit.js';
 import { createApiServer } from '../../src/api/server.js';
 import { APP_ICON_MAX_BYTES } from '../../src/developers/app-icon.js';
 import type { ManagedApp } from '../../src/developers/app-management.js';
@@ -108,6 +109,27 @@ describe('Developer Console', (): void => {
     expect(setCookies(response.headers['set-cookie'])).not.toContain(
       '__Host-craftlogin_developer_session=',
     );
+  });
+
+  it('limits callbacks per visitor before they start a token exchange', async (): Promise<void> => {
+    const fetchCalls: string[] = [];
+    const server = await buildServer({ authenticated: false, allowlisted: true, fetchCalls });
+    const login = await server.inject({ method: 'GET', url: '/developers/login' });
+    const state = new URL(login.headers.location ?? '').searchParams.get('state');
+    const callback = {
+      headers: { cookie: cookiePair(login.headers['set-cookie']) },
+      method: 'GET',
+      url: `/developers/callback?code=console-code&state=${state ?? ''}`,
+    } as const;
+    for (let index = 0; index < developerCallbackRateLimit.max; index += 1) {
+      expect((await server.inject(callback)).statusCode).toBe(303);
+    }
+    const exchanges = fetchCalls.length;
+
+    expect((await server.inject(callback)).statusCode).toBe(429);
+    expect(fetchCalls).toHaveLength(exchanges);
+    const other = await server.inject({ ...callback, remoteAddress: '198.51.100.9' });
+    expect(other.headers.location).toBe('/developers');
   });
 
   it('restarts the login when the callback state does not match', async (): Promise<void> => {
@@ -417,7 +439,7 @@ describe('Developer Console', (): void => {
   });
 
   it('reviews a pending request from the administration queue', async (): Promise<void> => {
-    const decisions: { decision: string; id: string }[] = [];
+    const decisions: { decision: string; id: string; revision: number }[] = [];
     const server = await buildServer({
       appVerification: 'requested',
       authenticated: true,
@@ -428,27 +450,28 @@ describe('Developer Console', (): void => {
     expect(dashboard.body).toContain('Verification requests');
     expect(dashboard.body).toContain('Review pending');
     expect(dashboard.body).toContain('Community wiki used by 500 players');
+    expect(dashboard.body).toContain('name="revision" value="0"');
 
     const approved = await server.inject({
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       method: 'POST',
-      payload: 'csrfToken=developer-csrf-token&decision=approve',
+      payload: 'csrfToken=developer-csrf-token&decision=approve&revision=0',
       url: '/developers/admin/apps/123e4567-e89b-42d3-a456-426614174001/verification',
     });
     expect(approved.statusCode).toBe(303);
     expect(approved.headers.location).toBe('/developers?notice=verification-approved');
     expect(decisions).toEqual([
-      { decision: 'approve', id: '123e4567-e89b-42d3-a456-426614174001' },
+      { decision: 'approve', id: '123e4567-e89b-42d3-a456-426614174001', revision: 0 },
     ]);
   });
 
   it('rejects an unknown decision without touching the application', async (): Promise<void> => {
-    const decisions: { decision: string; id: string }[] = [];
+    const decisions: { decision: string; id: string; revision: number }[] = [];
     const server = await buildServer({ authenticated: true, decisions });
     const response = await server.inject({
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       method: 'POST',
-      payload: 'csrfToken=developer-csrf-token&decision=destroy',
+      payload: 'csrfToken=developer-csrf-token&decision=destroy&revision=0',
       url: '/developers/admin/apps/123e4567-e89b-42d3-a456-426614174001/verification',
     });
 
@@ -458,7 +481,7 @@ describe('Developer Console', (): void => {
   });
 
   it('withdraws an existing application verification', async (): Promise<void> => {
-    const decisions: { decision: string; id: string }[] = [];
+    const decisions: { decision: string; id: string; revision: number }[] = [];
     const server = await buildServer({
       appVerification: 'verified',
       authenticated: true,
@@ -467,13 +490,15 @@ describe('Developer Console', (): void => {
     const response = await server.inject({
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       method: 'POST',
-      payload: 'csrfToken=developer-csrf-token&decision=revoke',
+      payload: 'csrfToken=developer-csrf-token&decision=revoke&revision=0',
       url: '/developers/admin/apps/123e4567-e89b-42d3-a456-426614174001/verification',
     });
 
     expect(response.statusCode).toBe(303);
     expect(response.headers.location).toBe('/developers?notice=verification-revoked');
-    expect(decisions).toEqual([{ decision: 'revoke', id: '123e4567-e89b-42d3-a456-426614174001' }]);
+    expect(decisions).toEqual([
+      { decision: 'revoke', id: '123e4567-e89b-42d3-a456-426614174001', revision: 0 },
+    ]);
   });
 
   it('shows a verified badge for a verified application', async (): Promise<void> => {
@@ -798,7 +823,7 @@ describe('Developer Console', (): void => {
     readonly authenticated: boolean;
     readonly clientType?: 'confidential' | 'public';
     readonly decisionOutcome?: 'applied' | 'unavailable';
-    readonly decisions?: { decision: string; id: string }[];
+    readonly decisions?: { decision: string; id: string; revision: number }[];
     readonly developerVerified?: boolean;
     readonly fetchCalls?: string[];
     readonly grantCalls?: { role: DeveloperRole; uuid: string }[];
@@ -844,6 +869,7 @@ describe('Developer Console', (): void => {
       name: 'Local map client',
       ownerUuid: developerSession.userUuid,
       redirectUris: ['https://client.example/callback'],
+      revision: 0,
       skinVerificationEnabled: options.skinVerificationEnabled ?? false,
       verification: options.appVerification ?? 'none',
       ...(options.verificationNote === undefined
@@ -879,8 +905,8 @@ describe('Developer Console', (): void => {
       icons: { findIcon: unavailable },
       accessTokens: { authenticate: unavailable },
       appManager: {
-        decideVerification: (id, decision) => {
-          options.decisions?.push({ decision, id });
+        decideVerification: (id, decision, revision) => {
+          options.decisions?.push({ decision, id, revision });
           return Promise.resolve(options.decisionOutcome ?? 'applied');
         },
         list: (): Promise<readonly ManagedApp[]> => Promise.resolve([app]),
@@ -938,6 +964,7 @@ describe('Developer Console', (): void => {
       developerSessions: {
         create: (): Promise<AuthenticatedDeveloperSession> => Promise.resolve(session),
         list: (): Promise<DeveloperSessionView[]> => Promise.resolve(options.sessionList ?? []),
+        revokeAll: (): Promise<void> => Promise.resolve(),
         revokeByKeyId: (userUuid: string, sessionKey: string): Promise<boolean> => {
           options.revokeCalls?.push({ sessionKey, userUuid });
           return Promise.resolve(

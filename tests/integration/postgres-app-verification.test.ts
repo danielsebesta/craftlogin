@@ -65,7 +65,7 @@ describe('PostgreSQL application verification', (): void => {
       verified: false,
     });
 
-    await expect(apps.decideVerification(app.id, 'approve')).resolves.toBe('applied');
+    await expect(apps.decideVerification(app.id, 'approve', 0)).resolves.toBe('applied');
     const verified = await findApp(apps, ownerUuid, clientId);
     expect(verified.verification).toBe('verified');
     expect(verified.verificationNote).toBeUndefined();
@@ -76,8 +76,8 @@ describe('PostgreSQL application verification', (): void => {
     });
 
     // Every decision requires its own starting state.
-    await expect(apps.decideVerification(app.id, 'approve')).resolves.toBe('unavailable');
-    await expect(apps.decideVerification(app.id, 'reject')).resolves.toBe('unavailable');
+    await expect(apps.decideVerification(app.id, 'approve', 0)).resolves.toBe('unavailable');
+    await expect(apps.decideVerification(app.id, 'reject', 0)).resolves.toBe('unavailable');
     await expect(apps.requestVerification(app.id, ownerUuid, undefined)).resolves.toBe(
       'unavailable',
     );
@@ -86,7 +86,7 @@ describe('PostgreSQL application verification', (): void => {
       'unavailable',
     );
 
-    await expect(apps.decideVerification(app.id, 'revoke')).resolves.toBe('applied');
+    await expect(apps.decideVerification(app.id, 'revoke', 0)).resolves.toBe('applied');
     const withdrawn = await findApp(apps, ownerUuid, clientId);
     expect(withdrawn.verification).toBe('none');
     expect(withdrawn.verificationRequestedAt).toBeUndefined();
@@ -97,7 +97,7 @@ describe('PostgreSQL application verification', (): void => {
     });
     // A withdrawn application can apply again, and rejection clears the queue.
     await expect(apps.requestVerification(app.id, ownerUuid, undefined)).resolves.toBe('applied');
-    await expect(apps.decideVerification(app.id, 'reject')).resolves.toBe('applied');
+    await expect(apps.decideVerification(app.id, 'reject', 0)).resolves.toBe('applied');
     const rejected = await findApp(apps, ownerUuid, clientId);
     expect(rejected.verification).toBe('none');
     expect(rejected.verificationNote).toBeUndefined();

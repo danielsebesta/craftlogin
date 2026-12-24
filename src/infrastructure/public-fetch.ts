@@ -1,9 +1,30 @@
 import { readBoundedResponseBody } from '../mojang/bounded-body.js';
 import { WorkBudget, WorkBudgetExceededError } from './work-budget.js';
 
+const REQUEST_WINDOW_MS = 60_000;
+// A caller deadline that passed this soon after the request left the queue was used
+// up by waiting, which says nothing about the upstream.
+const MEANINGFUL_ATTEMPT_MS = 2_000;
+
+export interface PublicFetchOptions {
+  /** Ceiling per upstream origin, so anonymous traffic cannot use up a shared upstream quota. */
+  readonly requestsPerMinute?: number;
+}
+
+interface ProviderState {
+  readonly budget: WorkBudget;
+  retryAt: number;
+  windowCount: number;
+  windowStartedAt: number;
+}
+
 /** Public, credential-free assets only. Deduplication never touches token-bearing traffic. */
-export function createPublicFetch(fetchImplementation: typeof fetch = fetch): typeof fetch {
-  const providers = new Map<string, { budget: WorkBudget; retryAt: number }>();
+export function createPublicFetch(
+  fetchImplementation: typeof fetch = fetch,
+  options: PublicFetchOptions = {},
+): typeof fetch {
+  const requestsPerMinute = options.requestsPerMinute ?? Number.POSITIVE_INFINITY;
+  const providers = new Map<string, ProviderState>();
   interface BufferedResponse {
     body: Uint8Array | null;
     init: ResponseInit;
@@ -16,7 +37,12 @@ export function createPublicFetch(fetchImplementation: typeof fetch = fetch): ty
     let provider = providers.get(url.origin);
     if (provider === undefined) {
       if (providers.size >= 16) throw new WorkBudgetExceededError('Upstream budget exhausted');
-      provider = { budget: new WorkBudget(8, 32), retryAt: 0 };
+      provider = {
+        budget: new WorkBudget(8, 32),
+        retryAt: 0,
+        windowCount: 0,
+        windowStartedAt: 0,
+      };
       providers.set(url.origin, provider);
     }
     if (provider.retryAt > Date.now()) throw new WorkBudgetExceededError('Upstream cooling down');
@@ -27,7 +53,9 @@ export function createPublicFetch(fetchImplementation: typeof fetch = fetch): ty
       return new Response(result.body, result.init);
     }
     const state = provider;
+    admitToWindow(state, requestsPerMinute);
     const operation = state.budget.run(async (): Promise<BufferedResponse> => {
+      const startedAt = Date.now();
       try {
         const response = await fetchImplementation(input, {
           ...init,
@@ -48,7 +76,9 @@ export function createPublicFetch(fetchImplementation: typeof fetch = fetch): ty
           },
         };
       } catch (error: unknown) {
-        state.retryAt = Date.now() + 5000;
+        if (init?.signal?.aborted !== true || Date.now() - startedAt >= MEANINGFUL_ATTEMPT_MS) {
+          state.retryAt = Date.now() + 5000;
+        }
         throw error;
       }
     });
@@ -60,4 +90,16 @@ export function createPublicFetch(fetchImplementation: typeof fetch = fetch): ty
       pending.delete(key);
     }
   };
+}
+
+function admitToWindow(state: ProviderState, limit: number): void {
+  const now = Date.now();
+  if (now - state.windowStartedAt >= REQUEST_WINDOW_MS) {
+    state.windowStartedAt = now;
+    state.windowCount = 0;
+  }
+  if (state.windowCount >= limit) {
+    throw new WorkBudgetExceededError('Upstream request allowance exhausted');
+  }
+  state.windowCount += 1;
 }
