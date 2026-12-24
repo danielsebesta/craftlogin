@@ -106,10 +106,11 @@ describe('bounded work and upstream requests', (): void => {
     try {
       const address = server.address();
       if (address === null || typeof address === 'string') throw new Error('Expected listener');
-      const result = await fetchOptifineCape('Player', (_input, init) =>
-        fetch(`http://127.0.0.1:${address.port.toString()}/redirect`, init),
-      );
-      expect(result).toBeUndefined();
+      await expect(
+        fetchOptifineCape('Player', (_input, init) =>
+          fetch(`http://127.0.0.1:${address.port.toString()}/redirect`, init),
+        ),
+      ).rejects.toThrow();
       expect(internalHits).toBe(0);
     } finally {
       await new Promise<void>((resolve, reject): void => {

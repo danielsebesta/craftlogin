@@ -1,6 +1,7 @@
 import { request as httpRequest } from 'node:http';
 
 import type { FastifyInstance } from 'fastify';
+import type { AdapterPayload } from 'oidc-provider';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -40,6 +41,7 @@ interface Harness {
   readonly createdSessions: readonly string[];
   readonly issuer: string;
   readonly port: number;
+  readonly records: Map<string, AdapterPayload>;
   readonly server: FastifyInstance;
   /** Clients whose server-side setting accepts skin sign-in. */
   readonly skinClients: Set<string>;
@@ -84,16 +86,24 @@ async function buildHarness(trustProxy = true): Promise<Harness> {
     token_endpoint_auth_method: 'none' as const,
   };
   const skinClients = new Set(['first-client']);
+  const records = new Map<string, AdapterPayload>();
   const provider = createCraftLoginProvider({
-    adapter: createTestAdapter({
-      'first-client': { ...clientBase, client_id: 'first-client', redirect_uris: [redirectUri] },
-      'strict-client': { ...clientBase, client_id: 'strict-client', redirect_uris: [redirectUri] },
-      [CONSOLE_CLIENT_ID]: {
-        ...clientBase,
-        client_id: CONSOLE_CLIENT_ID,
-        redirect_uris: [`${issuer}/developers/callback`],
+    adapter: createTestAdapter(
+      {
+        'first-client': { ...clientBase, client_id: 'first-client', redirect_uris: [redirectUri] },
+        'strict-client': {
+          ...clientBase,
+          client_id: 'strict-client',
+          redirect_uris: [redirectUri],
+        },
+        [CONSOLE_CLIENT_ID]: {
+          ...clientBase,
+          client_id: CONSOLE_CLIENT_ID,
+          redirect_uris: [`${issuer}/developers/callback`],
+        },
       },
-    }),
+      records,
+    ),
     cookieKeys: ['a'.repeat(32), 'b'.repeat(32)],
     findAccount: (_context, subject) =>
       Promise.resolve(
@@ -164,6 +174,7 @@ async function buildHarness(trustProxy = true): Promise<Harness> {
         });
       },
       list: () => Promise.resolve([]),
+      revokeAll: (): Promise<void> => Promise.resolve(),
       revokeByKeyId: () => Promise.resolve(false),
     },
     developers: {
@@ -185,6 +196,16 @@ async function buildHarness(trustProxy = true): Promise<Harness> {
       { error: (): void => undefined },
       undefined,
       true,
+      {
+        findClient: (
+          clientId,
+        ): Promise<{ name: string; skinVerificationEnabled: boolean; verified: boolean }> =>
+          Promise.resolve({
+            name: 'Test client',
+            skinVerificationEnabled: skinClients.has(clientId),
+            verified: false,
+          }),
+      },
     ),
     issuer,
     minecraftBaseDomain: 'craftlogin.com',
@@ -201,7 +222,7 @@ async function buildHarness(trustProxy = true): Promise<Harness> {
     },
   });
   await server.listen({ host: '127.0.0.1', port });
-  return { createdSessions, issuer, port, server, skinClients, verification };
+  return { createdSessions, issuer, port, records, server, skinClients, verification };
 }
 
 function authorizationRequest(issuer: string, clientId: string, acrValues?: string): URL {
@@ -217,6 +238,26 @@ function authorizationRequest(issuer: string, clientId: string, acrValues?: stri
     state: 'client-state',
   }).toString();
   return url;
+}
+
+/** node:http sends the target verbatim; fetch would normalize it. */
+async function rawGet(port: number, path: string, host = '127.0.0.1'): Promise<string> {
+  return await new Promise<string>((resolve, reject): void => {
+    const request = httpRequest(
+      { headers: { host }, host: '127.0.0.1', path, port },
+      (response): void => {
+        let received = '';
+        response.on('data', (chunk): void => {
+          received += String(chunk);
+        });
+        response.on('end', (): void => {
+          resolve(received);
+        });
+      },
+    );
+    request.on('error', reject);
+    request.end();
+  });
 }
 
 interface WalkResult {
@@ -404,31 +445,101 @@ describe('Identity assurance', (): void => {
     expect(currentUser.status).toBe(401);
   }, 20_000);
 
+  it('stores nothing for oversized authorization parameters', async (): Promise<void> => {
+    harness = await buildHarness();
+    const stored = harness.records.size;
+    for (const parameters of [
+      { login_hint: 'x'.repeat(2_049) },
+      { login_hint: 'x'.repeat(2_048), nonce: 'y'.repeat(2_048), ui_locales: 'z'.repeat(2_048) },
+    ]) {
+      const direct = authorizationRequest(harness.issuer, 'first-client');
+      for (const [name, value] of Object.entries(parameters)) direct.searchParams.set(name, value);
+      const authorize = await fetch(direct, {
+        headers: { ...proxyHeaders(), accept: 'application/json' },
+        redirect: 'manual',
+      });
+      const pushed = await fetch(new URL('/oauth2/par', harness.issuer), {
+        body: direct.searchParams,
+        headers: proxyHeaders(),
+        method: 'POST',
+      });
+
+      expect(await pushed.json()).toMatchObject({ error: 'invalid_request' });
+      expect(pushed.status).toBe(400);
+      const outcome = authorize.headers.get('location') ?? (await authorize.text());
+      expect(outcome).toContain('invalid_request');
+    }
+    expect(harness.records.size).toBe(stored);
+  }, 20_000);
+
+  it('withholds the code when the redirect URI was removed during verification', async (): Promise<void> => {
+    harness = await buildHarness();
+    const jar: CookieJar = new Map();
+    const start = await fetch(authorizationRequest(harness.issuer, 'first-client'), {
+      headers: proxyHeaders(),
+      redirect: 'manual',
+    });
+    rememberCookies(jar, start);
+    const page = localTestUrl(requiredLocation(start), harness.issuer);
+    const opened = await fetch(page, { headers: proxyHeaders(cookieHeader(jar)) });
+    expect(opened.status).toBe(200);
+    harness.verification.verified = true;
+    const client = harness.records.get('Client:first-client');
+    harness.records.set('Client:first-client', {
+      ...client,
+      redirect_uris: ['https://client.example/other'],
+    });
+
+    const complete = await fetch(interactionChildUrl(page.pathname, 'complete', harness.issuer), {
+      body: '',
+      headers: {
+        ...proxyHeaders(cookieHeader(jar)),
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+      method: 'POST',
+      redirect: 'manual',
+    });
+
+    expect(complete.status).toBe(303);
+    expect(complete.headers.get('location')).toBe(page.pathname);
+    expect([...harness.records.keys()].some((key) => key.startsWith('AuthorizationCode:'))).toBe(
+      false,
+    );
+  }, 20_000);
+
+  it('answers login_required when another player signs in than the hint names', async (): Promise<void> => {
+    harness = await buildHarness();
+    harness.verification.method = 'minecraft_online_mode';
+    const { tokens } = await signIn(harness, 'first-client', new Map());
+    const request = authorizationRequest(harness.issuer, 'first-client');
+    request.searchParams.set('id_token_hint', tokens.id_token);
+
+    const matching = await walkToCallback(harness, request, new Map(), 'client.example');
+    expect(matching.callback.searchParams.get('code')).not.toBeNull();
+
+    harness.verification.playerUuid = '9e1a8b54-3a0e-4f6e-8f5c-0c0a4c5f2b11';
+    const other = await walkToCallback(harness, request, new Map(), 'client.example');
+    expect(other.callback.searchParams.get('error')).toBe('login_required');
+    expect(other.callback.searchParams.get('code')).toBeNull();
+  }, 20_000);
+
+  it('builds endpoint URLs from the issuer for a full-URL request target', async (): Promise<void> => {
+    harness = await buildHarness(false);
+    const body = await rawGet(
+      harness.port,
+      'https://attacker.example/.well-known/openid-configuration',
+      'attacker.example',
+    );
+
+    expect(body).not.toContain('attacker.example');
+    expect(body).toContain(`127.0.0.1:${harness.port.toString()}/oauth2/authorize`);
+  }, 20_000);
+
   it('never reflects a foreign Host into discovery', async (): Promise<void> => {
     harness = await buildHarness(false);
     const { port } = harness;
 
-    const body = await new Promise<string>((resolve, reject): void => {
-      const request = httpRequest(
-        {
-          headers: { host: 'attacker.example' },
-          host: '127.0.0.1',
-          path: '/.well-known/openid-configuration',
-          port,
-        },
-        (response): void => {
-          let received = '';
-          response.on('data', (chunk): void => {
-            received += String(chunk);
-          });
-          response.on('end', (): void => {
-            resolve(received);
-          });
-        },
-      );
-      request.on('error', reject);
-      request.end();
-    });
+    const body = await rawGet(port, '/.well-known/openid-configuration', 'attacker.example');
 
     expect(body).not.toContain('attacker.example');
     expect(body).toContain(`127.0.0.1:${port.toString()}/oauth2/authorize`);

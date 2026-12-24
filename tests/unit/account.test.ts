@@ -23,6 +23,10 @@ import { accountRevokeRateLimit } from '../../src/api/rate-limit.js';
 import { createApiServer } from '../../src/api/server.js';
 import { OwnerAccessError } from '../../src/developers/developer-repository.js';
 import { english } from '../../src/locales/en.js';
+import {
+  MINECRAFT_ONLINE_MODE_ACR,
+  MINECRAFT_PROFILE_SKIN_ACR,
+} from '../../src/oauth/constants.js';
 
 const errorResponseSchema = z.object({
   error: z.object({ code: z.string(), message: z.string() }),
@@ -300,10 +304,51 @@ describe('account page', (): void => {
     expect(malformed.body).toContain(english.account.notSignedIn.heading);
   });
 
+  it.each([MINECRAFT_PROFILE_SKIN_ACR, undefined])(
+    'gives a session verified with %s no access to the account',
+    async (acr): Promise<void> => {
+      const redis = new FakeRedis();
+      redis.seedSession(sessionId, {
+        accountId: accountUuid,
+        ...(acr === undefined ? {} : { acr }),
+        iat: Math.floor(Date.now() / 1000) - 60,
+        kind: 'Session',
+      });
+      const tokens = new FakeTokenStore();
+      tokens.rows.push(tokenRow());
+      const server = await buildServer(servers, { redis, tokens });
+      const cookies = sessionCookies(sessionId, signingKey);
+
+      const page = await server.inject({ cookies, method: 'GET', url: '/account' });
+      expect(page.body).toContain(english.account.notSignedIn.heading);
+      expect(page.body).not.toContain('Local map client');
+
+      // Correctly signed tokens: only the sign-in method is refused.
+      for (const [url, payload] of [
+        ['/account/delete', { token: accountDeleteToken(signingKey, sessionId) }],
+        [
+          '/account/revoke',
+          { client: clientId, token: accountRevokeToken(signingKey, sessionId, clientId) },
+        ],
+      ] as const) {
+        const response = await server.inject({
+          cookies,
+          headers: { 'content-type': 'application/x-www-form-urlencoded' },
+          method: 'POST',
+          payload: new URLSearchParams(payload).toString(),
+          url,
+        });
+        expect(response.headers.location).toBe('/account');
+      }
+      expect(tokens.updateManyCalls).toEqual([]);
+    },
+  );
+
   it('renders the Minecraft identity and connected apps grouped by client', async (): Promise<void> => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -379,6 +424,7 @@ describe('account page', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -401,6 +447,7 @@ describe('account page', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -424,6 +471,7 @@ describe('account page', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -444,6 +492,7 @@ describe('account page', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -490,6 +539,7 @@ describe('account revoke', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -521,6 +571,7 @@ describe('account revoke', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -549,6 +600,7 @@ describe('account revoke', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -598,6 +650,7 @@ describe('account revoke', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -623,6 +676,7 @@ describe('account revoke', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -667,6 +721,7 @@ describe('account deletion', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -702,6 +757,7 @@ describe('account deletion', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -731,6 +787,7 @@ describe('account deletion', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -792,6 +849,7 @@ describe('account deletion', (): void => {
     const redis = new FakeRedis();
     redis.seedSession(sessionId, {
       accountId: accountUuid,
+      acr: MINECRAFT_ONLINE_MODE_ACR,
       iat: Math.floor(Date.now() / 1000) - 60,
       kind: 'Session',
     });
@@ -866,6 +924,7 @@ async function buildServer(
     developerSessions: {
       create: unavailable,
       list: (): Promise<never[]> => Promise.resolve([]),
+      revokeAll: (): Promise<void> => Promise.resolve(),
       revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
     },
     developers: {

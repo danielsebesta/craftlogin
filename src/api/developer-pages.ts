@@ -676,6 +676,10 @@ function renderAppActions(app: ManagedApp, role: DeveloperRole, csrfToken: strin
       `<a class="button button-quiet" href="/developers/apps/${encodeURIComponent(app.id)}/verification">${escapeHtml(strings.app.requestAction)}</a>`,
     );
   }
+  // The seeded console client is not editable: a change there would break console sign-in.
+  if (app.clientId === CONSOLE_CLIENT_ID) {
+    return `<div class="row-actions">${actions.join('')}</div>`;
+  }
   actions.push(
     `<a class="button button-quiet" href="/developers/apps/${encodeURIComponent(app.id)}/redirects">${escapeHtml(strings.app.redirectsLinkLabel)}</a>`,
   );
@@ -687,11 +691,9 @@ function renderAppActions(app: ManagedApp, role: DeveloperRole, csrfToken: strin
       `<a class="button button-quiet" href="/developers/apps/${encodeURIComponent(app.id)}/secret">${escapeHtml(strings.app.secretLinkLabel)}</a>`,
     );
   }
-  if (app.clientId !== CONSOLE_CLIENT_ID) {
-    actions.push(
-      `<a class="button button-quiet" href="/developers/apps/${encodeURIComponent(app.id)}/skin-verification">${escapeHtml(app.skinVerificationEnabled ? strings.app.skinLinkLabelEnabled : strings.app.skinLinkLabelDisabled)}</a>`,
-    );
-  }
+  actions.push(
+    `<a class="button button-quiet" href="/developers/apps/${encodeURIComponent(app.id)}/skin-verification">${escapeHtml(app.skinVerificationEnabled ? strings.app.skinLinkLabelEnabled : strings.app.skinLinkLabelDisabled)}</a>`,
+  );
   actions.push(
     `<a class="button button-quiet button-danger-quiet" href="/developers/apps/${encodeURIComponent(app.id)}/delete">${escapeHtml(strings.app.deleteAction)}</a>`,
   );
@@ -707,6 +709,7 @@ function verificationDecisionForm(
   return `<form class="row-action-form" action="/developers/admin/apps/${encodeURIComponent(app.id)}/verification" method="post">
               ${csrfField(csrfToken)}
               <input type="hidden" name="decision" value="${decision}">
+              ${revisionField(app)}
               <button class="button button-quiet" type="submit">${escapeHtml(label)}</button>
             </form>`;
 }
@@ -872,16 +875,19 @@ function renderVerificationQueue(apps: readonly ManagedApp[], csrfToken: string)
               ? ''
               : `<p class="app-meta">${escapeHtml(admin.requestedLabel)}: <time datetime="${escapeHtml(app.verificationRequestedAt)}">${escapeHtml(app.verificationRequestedAt.slice(0, 10))}</time></p>`
           }
+          <ul class="redirect-list">${app.redirectUris.map((uri): string => `<li><code>${escapeHtml(uri)}</code></li>`).join('')}</ul>
           <p class="request-note">${escapeHtml(app.verificationNote ?? admin.noNote)}</p>
           <div class="button-row">
             <form class="row-action-form" action="/developers/admin/apps/${encodeURIComponent(app.id)}/verification" method="post">
               ${csrfField(csrfToken)}
               <input type="hidden" name="decision" value="approve">
+              ${revisionField(app)}
               <button class="button button-secondary" type="submit">${escapeHtml(admin.approveAction)}</button>
             </form>
             <form class="row-action-form" action="/developers/admin/apps/${encodeURIComponent(app.id)}/verification" method="post">
               ${csrfField(csrfToken)}
               <input type="hidden" name="decision" value="reject">
+              ${revisionField(app)}
               <button class="button button-quiet" type="submit">${escapeHtml(admin.rejectAction)}</button>
             </form>
           </div>
@@ -895,6 +901,10 @@ function renderVerificationQueue(apps: readonly ManagedApp[], csrfToken: string)
           <p class="lead">${escapeHtml(admin.verificationIntro)}</p>
           ${items}
         </section>`;
+}
+
+function revisionField(app: ManagedApp): string {
+  return `<input type="hidden" name="revision" value="${app.revision.toString()}">`;
 }
 
 function csrfField(token: string): string {

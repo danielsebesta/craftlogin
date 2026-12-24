@@ -12,7 +12,7 @@ import {
   normalizeAppIcon,
   type AppIconErrorCode,
 } from '../../src/developers/app-icon.js';
-import type { MinecraftPlayerLookup } from '../../src/mojang/client.js';
+import type { FreshMinecraftPlayerLookup } from '../../src/mojang/client.js';
 import type { VerifiedUserRepository } from '../../src/users/verified-user-repository.js';
 import type { VerificationClaim } from '../../src/verification/redis-verification-store.js';
 import type { AuthenticatedMinecraftPlayer } from '../../src/verification/types.js';
@@ -296,16 +296,12 @@ class FailingUsers implements VerifiedUserRepository {
   }
 }
 
-class RecordingProfiles implements MinecraftPlayerLookup {
+class RecordingProfiles implements FreshMinecraftPlayerLookup {
   public readonly lookups: string[] = [];
 
-  public findProfileById(uuid: string): Promise<{ username: string; uuid: string }> {
+  public findFreshProfileById(uuid: string): Promise<{ username: string; uuid: string }> {
     this.lookups.push(uuid);
     return Promise.resolve({ username: 'VerifiedPlayer', uuid });
-  }
-
-  public findProfileByName(): Promise<undefined> {
-    return Promise.resolve(undefined);
   }
 }
 

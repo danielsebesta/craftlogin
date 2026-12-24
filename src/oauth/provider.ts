@@ -1,3 +1,4 @@
+import { normalizeIP } from '@fastify/rate-limit';
 import Provider, {
   errors,
   type AdapterFactory,
@@ -7,6 +8,7 @@ import Provider, {
 } from 'oidc-provider';
 import { z } from 'zod';
 
+import { WorkBudgetExceededError } from '../infrastructure/work-budget.js';
 import { english } from '../locales/en.js';
 import { verifyClientSecret } from './client-secret.js';
 import {
@@ -26,6 +28,10 @@ const COOKIE_KEYS_SCHEMA = z
   .min(2)
   .refine((keys): boolean => new Set(keys).size === keys.length, 'Cookie keys must be distinct');
 const STATE_MAX_LENGTH = 1_024;
+// Every parameter is stored with the interaction in the shared noeviction Redis.
+// Redirect URIs are registered with at most 2,048 characters.
+const PARAMETER_MAX_LENGTH = 2_048;
+const PARAMETERS_MAX_TOTAL_LENGTH = 6_144;
 
 export interface CraftLoginProviderOptions {
   readonly adapter: AdapterFactory;
@@ -105,7 +111,9 @@ export function createCraftLoginProvider(options: CraftLoginProviderOptions): Pr
       },
     },
     extraParams: {
-      state: (_context, value): void => {
+      // oidc-provider runs this for direct and pushed requests, before it stores anything.
+      state: (context, value): void => {
+        assertBoundedParameters(context.oidc.params);
         if (value === undefined || value.length === 0 || value.length > STATE_MAX_LENGTH) {
           throw new errors.InvalidRequest(english.api.oauthStateRequired);
         }
@@ -174,6 +182,17 @@ export function createCraftLoginProvider(options: CraftLoginProviderOptions): Pr
   return provider;
 }
 
+function assertBoundedParameters(parameters: Readonly<Record<string, unknown>> | undefined): void {
+  let total = 0;
+  for (const value of Object.values(parameters ?? {})) {
+    const length = typeof value === 'string' ? value.length : 0;
+    total += length;
+    if (length > PARAMETER_MAX_LENGTH || total > PARAMETERS_MAX_TOTAL_LENGTH) {
+      throw new errors.InvalidRequest(english.api.oauthRequestTooLarge);
+    }
+  }
+}
+
 function installHashedClientSecretVerifier(provider: Provider): void {
   // oidc-provider has no hook for password-hash verification; overriding this
   // keeps auth inside oidc-provider while never returning a plaintext secret.
@@ -188,7 +207,23 @@ function installHashedClientSecretVerifier(provider: Provider): void {
       if (this.clientSecret === undefined) {
         return false;
       }
-      return await verifyClientSecret(this.clientSecret, actual);
+      const context = Provider.ctx;
+      try {
+        return await verifyClientSecret(
+          this.clientSecret,
+          actual,
+          context === undefined ? 'unknown' : normalizeIP(context.ip),
+        );
+      } catch (error: unknown) {
+        if (!(error instanceof WorkBudgetExceededError)) {
+          throw error;
+        }
+        const unavailable = new errors.OIDCProviderError(503, 'temporarily_unavailable');
+        // The provider reports a 5xx as server_error unless the error is exposed.
+        unavailable.expose = true;
+        context?.set('retry-after', '1');
+        throw unavailable;
+      }
     },
   });
 }

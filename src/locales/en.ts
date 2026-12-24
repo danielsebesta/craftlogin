@@ -14,7 +14,7 @@ export const english = {
     notSignedIn: {
       heading: 'Sign in to view your account',
       homeAction: 'Back to CraftLogin',
-      lead: 'This page lists the applications that keep working with your Minecraft account between visits. You are signed in automatically while you approve an app.',
+      lead: 'This page lists the applications that keep working with your Minecraft account between visits. You are signed in automatically while you approve an app by joining the server or with Microsoft. A skin sign-in cannot manage your account.',
       title: 'CraftLogin account',
     },
     revokeAction: 'Disconnect',
@@ -249,6 +249,7 @@ export const english = {
     },
     oauthServerError: 'The authorization server could not complete the request.',
     oauthArtifactUnavailable: 'The token is missing, expired, or has already been used.',
+    oauthRequestTooLarge: 'The authorization request parameters are too long',
     oauthStateRequired: 'state parameter is required and must be at most 1024 characters',
   },
   docs: {

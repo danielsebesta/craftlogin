@@ -86,4 +86,42 @@ describe('RedisOidcAdapter consumption', (): void => {
     await expect(codes.find(id)).resolves.toBeUndefined();
     await expect(codes.consume(id)).rejects.toThrow();
   });
+
+  it('stores one use of a DPoP proof even under concurrent replay', async (): Promise<void> => {
+    const proofs = new RedisOidcAdapter('ReplayDetection', redis, keyPrefix);
+    const id = randomUUID();
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 16 }, (): Promise<void> => proofs.upsert(id, { iss: 'client' }, 60)),
+    );
+
+    expect(results.filter((result): boolean => result.status === 'fulfilled')).toHaveLength(1);
+    await expect(proofs.find(id)).resolves.toMatchObject({ iss: 'client' });
+  });
+
+  it('refuses oversized records that anonymous requests create', async (): Promise<void> => {
+    const interactions = new RedisOidcAdapter('Interaction', redis, keyPrefix);
+    const id = randomUUID();
+
+    // Control characters grow sixfold in JSON, which a character limit would miss.
+    await expect(
+      interactions.upsert(id, { params: { login_hint: '\u0001'.repeat(2_048) } }, 60),
+    ).rejects.toThrow();
+    await expect(interactions.find(id)).resolves.toBeUndefined();
+  });
+
+  it('drops expired tokens from a grant that stays in use', async (): Promise<void> => {
+    const tokens = new RedisOidcAdapter('AccessToken', redis, keyPrefix);
+    const grantId = `grant-${randomUUID()}`;
+    const indexKey = `${keyPrefix}:index:grant:${createHash('sha256').update(grantId).digest('hex')}`;
+    await redis.sadd(indexKey, 'expired-a', 'expired-b', 'expired-c');
+    await redis.expire(indexKey, 60);
+
+    const id = randomUUID();
+    await tokens.upsert(id, { grantId }, 60);
+
+    await expect(redis.scard(indexKey)).resolves.toBe(1);
+    await tokens.revokeByGrantId(grantId);
+    await expect(tokens.find(id)).resolves.toBeUndefined();
+  });
 });

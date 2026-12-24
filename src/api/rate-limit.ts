@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { Redis } from 'ioredis';
 
 import { english } from '../locales/en.js';
+import { chargedAddress } from './console-exchange-source.js';
 import { ApiError } from './errors.js';
 
 export const appRegistrationRateLimit = {
@@ -20,7 +21,8 @@ export const developerAppVerificationRateLimit = {
 
 export const tokenRateLimit = {
   groupId: 'oauth-token',
-  keyGenerator: (request: FastifyRequest): string => `token:${normalizeIP(request.ip)}`,
+  keyGenerator: (request: FastifyRequest): string =>
+    `token:${normalizeIP(chargedAddress(request))}`,
   max: 1200,
   timeWindow: 60 * 1_000,
 };
@@ -48,7 +50,8 @@ export const authorizeRateLimit = {
 // stricter dedicated budgets.
 export const publicOidcRateLimit = {
   groupId: 'oauth-public',
-  keyGenerator: (request: FastifyRequest): string => `public:${normalizeIP(request.ip)}`,
+  keyGenerator: (request: FastifyRequest): string =>
+    `public:${normalizeIP(chargedAddress(request))}`,
   max: 2400,
   timeWindow: 60 * 1_000,
 };
@@ -83,6 +86,13 @@ export const accountDeleteRateLimit = {
 export const developerLoginPageRateLimit = {
   groupId: 'developer-login-page',
   max: 120,
+  timeWindow: 60 * 1_000,
+};
+
+// A sign-in needs one callback, and each one starts a server-side token exchange.
+export const developerCallbackRateLimit = {
+  groupId: 'developer-callback',
+  max: 30,
   timeWindow: 60 * 1_000,
 };
 
@@ -125,20 +135,24 @@ export const skinVerificationLookupRateLimit = {
   timeWindow: 60 * 1_000,
 };
 
+// These routes can each cost a Mojang request, so besides their own limits they
+// share one allowance per address (see SHARED_BUDGETS).
+const PLAYER_LOOKUP_GROUP = 'player-lookup';
+
 export const avatarRenderRateLimit = {
-  groupId: 'avatar-render',
+  groupId: PLAYER_LOOKUP_GROUP,
   max: 60,
   timeWindow: 60 * 1_000,
 };
 
 export const avatarRawRateLimit = {
-  groupId: 'avatar-raw',
+  groupId: PLAYER_LOOKUP_GROUP,
   max: 120,
   timeWindow: 60 * 1_000,
 };
 
 export const playerProfileRateLimit = {
-  groupId: 'player-profile',
+  groupId: PLAYER_LOOKUP_GROUP,
   max: 120,
   timeWindow: 60 * 1_000,
 };
@@ -165,12 +179,24 @@ export const appIconWriteRateLimit = {
   timeWindow: 60 * 60 * 1_000,
 };
 
-// Redirect edits and secret rotations share one write bucket apart from
+const APP_UPDATE_GROUP = 'developer-app-update';
+
+// Redirect edits, skin opt-in and secret rotations share one write bucket apart from
 // registration, so iterating during development cannot drain either budget.
 export const developerAppUpdateRateLimit = {
-  groupId: 'developer-app-update',
+  groupId: APP_UPDATE_GROUP,
   max: appIconWriteRateLimit.max,
   timeWindow: appIconWriteRateLimit.timeWindow,
+};
+
+// The plugin counts every route and method separately even within one groupId, and
+// an automatic HEAD route has its own counter. These budgets span the whole group.
+const SHARED_BUDGETS: Readonly<Record<string, { max: number; timeWindow: number }>> = {
+  [APP_UPDATE_GROUP]: {
+    max: developerAppUpdateRateLimit.max,
+    timeWindow: developerAppUpdateRateLimit.timeWindow,
+  },
+  [PLAYER_LOOKUP_GROUP]: { max: 300, timeWindow: 60 * 1_000 },
 };
 
 export async function registerRateLimiting(
@@ -192,15 +218,32 @@ export async function registerRateLimiting(
     max: 30000,
     timeWindow: 60 * 1000,
   });
+  const sharedBudgets = new Map(
+    Object.entries(SHARED_BUDGETS).map(([group, budget]) => [
+      group,
+      server.createRateLimit({
+        ...budget,
+        keyGenerator: (request: FastifyRequest): string => `shared:${normalizeIP(request.ip)}:`,
+      }),
+    ]),
+  );
   server.addHook('onRequest', async (request, reply): Promise<void> => {
     const route = request.routeOptions.url;
-    if (route !== '/interaction/:uid/status' && route !== '/interaction/:uid/skin/status') return;
-    const result = await checkPollingAddress(request);
+    const polling =
+      route === '/interaction/:uid/status' || route === '/interaction/:uid/skin/status';
+    const checkBudget = polling ? checkPollingAddress : sharedBudgets.get(limitGroupOf(request));
+    if (checkBudget === undefined) return;
+    const result = await checkBudget(request);
     if (!result.isAllowed && result.isExceeded) {
       void reply.header('retry-after', result.ttlInSeconds);
       throw buildRateLimitError();
     }
   });
+}
+
+function limitGroupOf(request: FastifyRequest): string {
+  const { rateLimit: limit } = request.routeOptions.config;
+  return typeof limit === 'object' ? (limit.groupId ?? '') : '';
 }
 
 function buildRateLimitError(): ApiError {

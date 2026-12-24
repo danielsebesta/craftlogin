@@ -9,7 +9,10 @@ export const PERMISSIONS_POLICY = 'camera=(), geolocation=(), microphone=(), pay
 // here: a restrictive fallback CSP (helmet's CSP is disabled in favor of
 // page-specific policies) and the frame policy the project's pages all use.
 export const BASELINE_SECURITY_HEADERS: Readonly<Record<string, string>> = {
-  'content-security-policy': "default-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+  // oidc-provider adds the hash of its own auto-submit script (form_post, logout),
+  // but only to a script-src directive that already exists. An empty one allows nothing.
+  'content-security-policy':
+    "default-src 'none'; script-src; base-uri 'none'; frame-ancestors 'none'",
   'permissions-policy': PERMISSIONS_POLICY,
   'x-frame-options': 'DENY',
 };

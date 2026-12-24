@@ -2,6 +2,32 @@ export class WorkBudgetExceededError extends Error {
   public override readonly name = 'WorkBudgetExceededError';
 }
 
+/** Caps the share of one budget a single source may hold, so it cannot fill the queue alone. */
+export class SourceShare {
+  private readonly inProgress = new Map<string, number>();
+
+  public constructor(private readonly max: number) {
+    if (!Number.isSafeInteger(max) || max < 1) {
+      throw new RangeError('Invalid source share');
+    }
+  }
+
+  public async run<T>(source: string, work: () => Promise<T>): Promise<T> {
+    const held = this.inProgress.get(source) ?? 0;
+    if (held >= this.max) {
+      throw new WorkBudgetExceededError('Source share exhausted');
+    }
+    this.inProgress.set(source, held + 1);
+    try {
+      return await work();
+    } finally {
+      const remaining = (this.inProgress.get(source) ?? 1) - 1;
+      if (remaining <= 0) this.inProgress.delete(source);
+      else this.inProgress.set(source, remaining);
+    }
+  }
+}
+
 /** A bounded FIFO. A slot is released only after the underlying work settles. */
 export class WorkBudget {
   private active = 0;

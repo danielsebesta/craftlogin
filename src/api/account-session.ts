@@ -5,6 +5,7 @@ import type { AdapterPayload } from 'oidc-provider';
 import { z } from 'zod';
 
 import { getErrorKind } from '../logging/error-kind.js';
+import { MICROSOFT_OAUTH_ACR, MINECRAFT_ONLINE_MODE_ACR } from '../oauth/constants.js';
 import { sessionPastAbsoluteLifetime } from '../oauth/session-security.js';
 
 // oidc-provider persists the session jti (adapter record id) in a signed
@@ -21,8 +22,14 @@ export const OIDC_INTERACTION_SIGNATURE_COOKIE = `${OIDC_INTERACTION_COOKIE}.sig
 export const OIDC_RESUME_COOKIE = '__Secure-craftlogin_resume';
 export const OIDC_RESUME_SIGNATURE_COOKIE = `${OIDC_RESUME_COOKIE}.sig`;
 
+// Every client shares one provider session, but skin sign-in is a per-client
+// opt-in because a marker can be planted through phishing. It must not reach
+// actions that affect the player's other applications or their identity.
+const ACCOUNT_ACRS: ReadonlySet<string> = new Set([MINECRAFT_ONLINE_MODE_ACR, MICROSOFT_OAUTH_ACR]);
+
 const sessionPayloadSchema = z.looseObject({
   accountId: z.uuid(),
+  acr: z.string().optional(),
   iat: z.number().int().positive(),
 });
 
@@ -121,6 +128,10 @@ export async function readAccountSession(
   }
   if (sessionPastAbsoluteLifetime(parsed.data)) {
     await sessions.destroy(jti);
+    return undefined;
+  }
+  // The session stays valid for the clients that accept it, so it is only ignored here.
+  if (parsed.data.acr === undefined || !ACCOUNT_ACRS.has(parsed.data.acr)) {
     return undefined;
   }
   return {

@@ -13,7 +13,9 @@ export async function resolveDeveloperIdentifier(
   if (players === undefined || trimmed.length === 0) {
     return undefined;
   }
-  const profile = await players.findProfileByName(trimmed).catch((): undefined => undefined);
+  // Granting access by a cached name could reach the player who held it before a rename.
+  const lookup = players.findFreshProfileByName?.(trimmed) ?? players.findProfileByName(trimmed);
+  const profile = await lookup.catch((): undefined => undefined);
   return profile?.uuid;
 }
 

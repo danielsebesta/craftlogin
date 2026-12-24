@@ -49,6 +49,7 @@ interface LobbyTimers {
 export class MinecraftLobby {
   private readonly timers = new Map<ServerClient, LobbyTimers>();
   private readonly lastPromptAt = new WeakMap<ServerClient, number>();
+  private readonly verifying = new WeakSet<ServerClient>();
 
   public constructor(private readonly config: LobbyConfig) {}
 
@@ -167,6 +168,10 @@ export class MinecraftLobby {
     if (this.config.verifyCode !== undefined) {
       const code = extractChatCode(text, this.config.baseDomain);
       if (code !== null) {
+        // Two codes resolving at once would show the player only one confirmation code.
+        if (this.verifying.has(client)) {
+          return;
+        }
         this.verifyChatCode(client, code).catch((error: unknown): void => {
           abortConnection(client, error);
         });
@@ -184,10 +189,15 @@ export class MinecraftLobby {
       return;
     }
     let result: LobbyCodeVerificationResult;
+    this.verifying.add(client);
     try {
       result = await this.config.verifyCode(client, code);
     } catch {
       result = { status: 'error' };
+    }
+    // A resolved player stays marked: the connection is about to end.
+    if (result.status !== 'resolved') {
+      this.verifying.delete(client);
     }
     if (result.status === 'resolved') {
       this.leave(client);

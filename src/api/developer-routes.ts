@@ -78,6 +78,7 @@ import {
   appRegistrationRateLimit,
   developerAppUpdateRateLimit,
   developerAppVerificationRateLimit,
+  developerCallbackRateLimit,
   developerLoginPageRateLimit,
 } from './rate-limit.js';
 import {
@@ -159,6 +160,10 @@ interface VerificationDecisionBody extends CsrfBody {
   readonly decision: string;
 }
 
+interface AppVerificationDecisionBody extends VerificationDecisionBody {
+  readonly revision: string;
+}
+
 interface SkinVerificationBody extends CsrfBody {
   readonly enabled: 'false' | 'true';
 }
@@ -191,7 +196,10 @@ export interface DeveloperRoutesOptions {
   readonly logger: FastifyBaseLogger;
   readonly ownerUuid?: string;
   readonly players?: MinecraftPlayerLookup;
-  readonly sessions: Pick<DeveloperSessionService, 'create' | 'list' | 'revokeByKeyId'>;
+  readonly sessions: Pick<
+    DeveloperSessionService,
+    'create' | 'list' | 'revokeAll' | 'revokeByKeyId'
+  >;
   readonly showDocumentation: boolean;
   readonly users: CurrentUserLookup;
 }
@@ -233,7 +241,7 @@ export function registerDeveloperRoutes(
 
   server.get<{ Querystring: DeveloperCallbackQuery }>(
     '/developers/callback',
-    { schema: developerCallbackRouteSchema },
+    { config: { rateLimit: developerCallbackRateLimit }, schema: developerCallbackRouteSchema },
     async (request, reply): Promise<void> => {
       const stored = readConsoleOAuthCookie(request);
       clearConsoleOAuthCookie(reply);
@@ -250,8 +258,8 @@ export function registerDeveloperRoutes(
         return;
       }
       try {
-        const tokens = await exchangeConsoleCode(oidcEndpoints, code, stored.verifier);
-        const subject = await fetchConsoleSubject(oidcEndpoints, tokens.accessToken);
+        const tokens = await exchangeConsoleCode(oidcEndpoints, code, stored.verifier, request.ip);
+        const subject = await fetchConsoleSubject(oidcEndpoints, tokens.accessToken, request.ip);
         assertConsoleAuthentication(tokens.idToken, subject);
         const parsedUuid = developerUuidSchema.safeParse(subject);
         if (!parsedUuid.success) {
@@ -331,8 +339,7 @@ export function registerDeveloperRoutes(
       if (session === undefined) {
         return;
       }
-      const apps = await options.appManager.list(session.userUuid, session.role);
-      const app = apps.find((candidate): boolean => candidate.id === request.params.id);
+      const app = await findManagedApp(options, session, request.params.id);
       if (app === undefined) {
         await reply.redirect('/developers?notice=not-found', 303);
         return;
@@ -632,7 +639,7 @@ export function registerDeveloperRoutes(
         return;
       }
       const app = await findManagedApp(options, session, request.params.id);
-      if (app === undefined || app.clientId === CONSOLE_CLIENT_ID) {
+      if (app === undefined) {
         await reply.redirect('/developers?notice=not-found', 303);
         return;
       }
@@ -817,7 +824,7 @@ export function registerDeveloperRoutes(
     },
   );
 
-  server.post<{ Body: VerificationDecisionBody; Params: AppParams }>(
+  server.post<{ Body: AppVerificationDecisionBody; Params: AppParams }>(
     '/developers/admin/apps/:id/verification',
     { attachValidation: true, schema: developerAppVerificationDecisionRouteSchema },
     async (request, reply): Promise<void> => {
@@ -834,7 +841,11 @@ export function registerDeveloperRoutes(
         await reply.redirect('/developers?notice=invalid-form', 303);
         return;
       }
-      const outcome = await options.appManager.decideVerification(request.params.id, decision.data);
+      const outcome = await options.appManager.decideVerification(
+        request.params.id,
+        decision.data,
+        Number(request.body.revision),
+      );
       if (outcome !== 'applied') {
         await reply.redirect('/developers?notice=verification-unavailable', 303);
         return;
@@ -1027,6 +1038,7 @@ export function registerDeveloperRoutes(
           await reply.redirect('/developers?notice=not-found', 303);
           return;
         }
+        await options.sessions.revokeAll(request.params.uuid.toLowerCase());
         options.logger.info(
           {
             actorUuid: session.userUuid,
@@ -1208,7 +1220,10 @@ async function findManagedApp(
   appId: string,
 ): Promise<ManagedApp | undefined> {
   const apps = await options.appManager.list(session.userUuid, session.role);
-  return apps.find((candidate): boolean => candidate.id === appId);
+  // The seeded console client is listed but never editable.
+  return apps.find(
+    (candidate): boolean => candidate.id === appId && candidate.clientId !== CONSOLE_CLIENT_ID,
+  );
 }
 
 async function sendAppIconPage(

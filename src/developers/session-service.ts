@@ -153,6 +153,13 @@ export class DeveloperSessionService {
     return true;
   }
 
+  /** Used when access ends, so a later grant cannot bring old sessions back. */
+  public async revokeAll(userUuid: string): Promise<void> {
+    for (const session of await this.sessions.listForUser(userUuid)) {
+      await this.sessions.revokeByKeyId(session.sessionKeyId);
+    }
+  }
+
   public verifyCsrf(sessionId: string, candidate: string): boolean {
     const expected = Buffer.from(this.csrfToken(sessionId), 'utf8');
     const actual = Buffer.from(candidate, 'utf8');

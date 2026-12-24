@@ -270,6 +270,7 @@ describe('CachedAvatarService', (): void => {
     const bare = new CachedAvatarService({
       cache: new RecordingCache(),
       defaultSkins: missingDefaultSkins(),
+      fetch: (): Promise<Response> => Promise.resolve(new Response('Not found', { status: 404 })),
       players: playersWithTexture(),
       renderer: new RecordingRenderer(),
       skins: skinStore(skin),

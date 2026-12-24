@@ -6,7 +6,10 @@ coverage/
 dist/
 node_modules/
 src/generated/
-textcerts/
+certs/
+*.pem
+*.key
+*jwks*.json
 docker-compose.caddy.yml
 caddy.yml
 *.log

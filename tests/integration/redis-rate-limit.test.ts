@@ -203,6 +203,7 @@ async function buildServer(redis: Redis, namespace: string): Promise<FastifyInst
     developerSessions: {
       create: unavailable,
       list: (): Promise<never[]> => Promise.resolve([]),
+      revokeAll: (): Promise<void> => Promise.resolve(),
       revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
     },
     developers: {

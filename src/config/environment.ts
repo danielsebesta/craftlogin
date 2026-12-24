@@ -88,7 +88,7 @@ const environmentSchema = z
     if (environment.nodeEnvironment === 'production') {
       const auth = new URL(environment.redisUrl);
       const cache = new URL(environment.cacheRedisUrl);
-      if (auth.hostname === cache.hostname && auth.port === cache.port) {
+      if (auth.hostname === cache.hostname && redisPort(auth) === redisPort(cache)) {
         context.addIssue({
           code: 'custom',
           message: 'cache requires a separate Redis server',
@@ -120,6 +120,11 @@ const environmentSchema = z
       });
     }
   });
+
+// An omitted port and 6379 name the same server.
+function redisPort(url: URL): string {
+  return url.port === '' ? '6379' : url.port;
+}
 
 export type Environment = z.infer<typeof environmentSchema>;
 

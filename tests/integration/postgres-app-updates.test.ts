@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { PrismaAppManager } from '../../src/developers/app-management.js';
+import { PrismaAppManager, type ManagedApp } from '../../src/developers/app-management.js';
 import { CONSOLE_CLIENT_ID } from '../../src/developers/console-client.js';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import { createDatabaseClient } from '../../src/infrastructure/database.js';
@@ -118,16 +118,35 @@ describe('PostgreSQL application updates', (): void => {
     ).resolves.toBe(true);
     await expect(verification()).resolves.toBe('none');
 
-    // A refused edit leaves the label alone, and removing an icon cannot spoof anything.
+    // A refused edit leaves the label alone.
     await markVerified();
     await expect(
       apps.updateRedirectUris(appId, otherDeveloperUuid, 'developer', ['https://x.example/cb']),
     ).resolves.toBe(false);
-    await expect(apps.removeIcon(appId, ownerUuid, 'developer')).resolves.toBe(true);
     await expect(verification()).resolves.toBe('verified');
+    await expect(apps.removeIcon(appId, ownerUuid, 'developer')).resolves.toBe(true);
+    await expect(verification()).resolves.toBe('none');
   });
 
-  it('switches skin verification only for the owner, an administrator, and never the console', async (): Promise<void> => {
+  it('refuses an approval for a version the administrator did not see', async (): Promise<void> => {
+    const databaseClient = requireDatabase(database);
+    const apps = new PrismaAppManager(databaseClient);
+    const appId = await requireAppId(databaseClient, confidentialClientId);
+    const current = async (): Promise<ManagedApp | undefined> =>
+      (await apps.list(ownerUuid, 'developer')).find((app): boolean => app.id === appId);
+    await expect(apps.requestVerification(appId, ownerUuid, undefined)).resolves.toBe('applied');
+    const reviewed = (await current())?.revision ?? -1;
+
+    await apps.updateRedirectUris(appId, ownerUuid, 'developer', ['https://swapped.example/cb']);
+    await expect(apps.requestVerification(appId, ownerUuid, undefined)).resolves.toBe('applied');
+
+    await expect(apps.decideVerification(appId, 'approve', reviewed)).resolves.toBe('unavailable');
+    expect((await current())?.verification).toBe('requested');
+    await expect(apps.decideVerification(appId, 'approve', reviewed + 1)).resolves.toBe('applied');
+    await expect(apps.decideVerification(appId, 'revoke', reviewed + 1)).resolves.toBe('applied');
+  });
+
+  it('switches skin verification only for the owner and never edits the console', async (): Promise<void> => {
     const databaseClient = requireDatabase(database);
     const apps = new PrismaAppManager(databaseClient);
     const appId = await requireAppId(databaseClient, confidentialClientId);
@@ -159,6 +178,16 @@ describe('PostgreSQL application updates', (): void => {
       await expect(
         apps.setSkinVerification(consoleApp.id, adminRoleUuid, 'admin', true),
       ).resolves.toBe(false);
+      await expect(
+        apps.updateRedirectUris(consoleApp.id, adminRoleUuid, 'admin', ['https://x.example/cb']),
+      ).resolves.toBe(false);
+      await expect(
+        apps.setIcon(consoleApp.id, adminRoleUuid, 'admin', {
+          hash: 'a'.repeat(64),
+          png: Buffer.from('icon-bytes'),
+        }),
+      ).resolves.toBe(false);
+      await expect(apps.remove(consoleApp.id, adminRoleUuid, 'admin')).resolves.toBe(false);
     } finally {
       if (seeded === null) {
         await databaseClient.app.delete({ where: { id: consoleApp.id } });
@@ -204,8 +233,10 @@ describe('PostgreSQL application updates', (): void => {
     });
     expect(stored.clientSecretHash).not.toBeNull();
     const hash = stored.clientSecretHash ?? '';
-    await expect(verifyClientSecret(hash, rotated ?? '')).resolves.toBe(true);
-    await expect(verifyClientSecret(hash, 'cls_initial-secret')).resolves.toBe(false);
+    await expect(verifyClientSecret(hash, rotated ?? '', '203.0.113.7')).resolves.toBe(true);
+    await expect(verifyClientSecret(hash, 'cls_initial-secret', '203.0.113.7')).resolves.toBe(
+      false,
+    );
   });
 
   it('cannot rotate a secret for a public client or a missing application', async (): Promise<void> => {

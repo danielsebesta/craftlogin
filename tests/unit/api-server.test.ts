@@ -1525,30 +1525,61 @@ describe('CraftLogin API server', (): void => {
     expectRateLimited(limitedRender);
     expect(limitedRender.headers['access-control-allow-origin']).toBe('*');
 
+    // Player lookups also share one budget per address, so each group uses its own.
     for (let index = 0; index < avatarRawRateLimit.max; index += 1) {
       const response = await server.inject({
         method: 'GET',
+        remoteAddress: '198.51.100.7',
         url: `/api/avatars/${avatarUuid}/skin`,
       });
       expect(response.statusCode).toBe(200);
     }
     const limitedRaw = await server.inject({
       method: 'GET',
+      remoteAddress: '198.51.100.7',
       url: `/api/avatars/${avatarUuid}/skin`,
     });
     expectRateLimited(limitedRaw);
 
     for (let index = 0; index < playerProfileRateLimit.max; index += 1) {
-      const response = await server.inject({ method: 'GET', url: `/api/users/${avatarUuid}` });
+      const response = await server.inject({
+        method: 'GET',
+        remoteAddress: '198.51.100.8',
+        url: `/api/users/${avatarUuid}`,
+      });
       expect(response.statusCode).toBe(200);
     }
     const limitedProfile = await server.inject({
       headers: { origin: 'https://attacker.example' },
       method: 'GET',
+      remoteAddress: '198.51.100.8',
       url: `/api/users/${avatarUuid}`,
     });
     expectRateLimited(limitedProfile);
     expect(limitedProfile.headers['access-control-allow-origin']).toBe('*');
+  }, 20_000);
+
+  it('shares one player lookup budget across routes and HEAD requests', async (): Promise<void> => {
+    const server = await buildServer('test', new InteractionStub());
+    const statuses: number[] = [];
+    for (const [method, url] of [
+      ['GET', `/api/avatars/${avatarUuid}/skin`],
+      ['HEAD', `/api/avatars/${avatarUuid}/skin`],
+      ['GET', `/api/users/${avatarUuid}`],
+    ] as const) {
+      for (let index = 0; index < 101; index += 1) {
+        statuses.push((await server.inject({ method, url })).statusCode);
+      }
+    }
+
+    // No route reached its own limit of 120; the 301st lookup exceeds the shared 300.
+    expect(statuses.filter((status): boolean => status === 429)).toEqual([429, 429, 429]);
+    const other = await server.inject({
+      method: 'GET',
+      remoteAddress: '198.51.100.9',
+      url: `/api/users/${avatarUuid}`,
+    });
+    expect(other.statusCode).toBe(200);
   });
 
   async function buildServer(
@@ -1645,6 +1676,7 @@ describe('CraftLogin API server', (): void => {
           throw new Error('Unexpected developer session creation');
         },
         list: (): Promise<never[]> => Promise.resolve([]),
+        revokeAll: (): Promise<void> => Promise.resolve(),
         revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
       },
       developers: {
