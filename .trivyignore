@@ -1,0 +1,5 @@
+# glibc: a buffer overflow in the CP1255 character set, which only the yi_US locale uses. The
+# runtime image has no such locale, and Debian 13 marks it as a minor issue without a fix. The
+# entry expires, so the image scan asks again. Remove it as soon as the base image has a fix.
+# https://security-tracker.debian.org/tracker/CVE-2026-146838
+CVE-2026-146838 exp:2027-03-25
