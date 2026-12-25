@@ -3,12 +3,18 @@ import { z } from 'zod';
 
 import { english } from '../locales/en.js';
 import { getErrorKind } from '../logging/error-kind.js';
-import { OAuthInteractionStateError } from '../oauth/interaction-gateway.js';
+import {
+  OAuthInteractionExpiredError,
+  OAuthInteractionStateError,
+} from '../oauth/interaction-gateway.js';
 import { VerificationStateError } from '../verification/redis-verification-store.js';
 import { SkinVerificationStateError } from '../verification/redis-skin-verification-store.js';
+import { renderErrorPage, type ErrorPageInput } from './error-page.js';
+import { PAGE_CONTENT_SECURITY_POLICY } from './page-csp.js';
 import { applyBaselineSecurityHeaders } from './security-headers.js';
 
 export type ApiErrorCode =
+  | 'app_limit_reached'
   | 'bad_request'
   | 'developer_unauthorized'
   | 'interaction_expired'
@@ -35,25 +41,42 @@ export class ApiError extends Error {
 }
 
 export function registerErrorHandling(server: FastifyInstance): void {
-  server.setNotFoundHandler(async (_request, reply): Promise<void> => {
-    await sendError(reply, 404, 'not_found', english.api.errors.notFound);
+  server.setNotFoundHandler(async (request, reply): Promise<void> => {
+    await sendError(request, reply, 404, 'not_found', english.api.errors.notFound);
   });
 
   server.setErrorHandler(
     async (error: Error, request: FastifyRequest, reply: FastifyReply): Promise<void> => {
       if (error instanceof ApiError) {
-        await sendError(reply, error.statusCode, error.code, error.message);
+        await sendError(request, reply, error.statusCode, error.code, error.message);
         return;
       }
 
       if (isValidationError(error)) {
-        await sendError(reply, 400, 'bad_request', english.api.errors.badRequest);
+        await sendError(request, reply, 400, 'bad_request', english.api.errors.badRequest);
         return;
       }
 
       const clientErrorStatus = getClientErrorStatus(error);
       if (clientErrorStatus !== undefined) {
-        await sendError(reply, clientErrorStatus, 'bad_request', english.api.errors.badRequest);
+        await sendError(
+          request,
+          reply,
+          clientErrorStatus,
+          'bad_request',
+          english.api.errors.badRequest,
+        );
+        return;
+      }
+
+      if (error instanceof OAuthInteractionExpiredError) {
+        await sendError(
+          request,
+          reply,
+          410,
+          'interaction_expired',
+          english.api.errors.interactionExpired,
+        );
         return;
       }
 
@@ -62,7 +85,13 @@ export function registerErrorHandling(server: FastifyInstance): void {
         error instanceof VerificationStateError ||
         error instanceof SkinVerificationStateError
       ) {
-        await sendError(reply, 409, 'interaction_invalid', english.api.errors.interactionInvalid);
+        await sendError(
+          request,
+          reply,
+          409,
+          'interaction_invalid',
+          english.api.errors.interactionInvalid,
+        );
         return;
       }
 
@@ -70,7 +99,7 @@ export function registerErrorHandling(server: FastifyInstance): void {
         { errorKind: getErrorKind(error), requestId: request.id },
         'API request failed',
       );
-      await sendError(reply, 500, 'internal_error', english.api.errors.internal);
+      await sendError(request, reply, 500, 'internal_error', english.api.errors.internal);
     },
   );
 }
@@ -108,13 +137,62 @@ function getClientErrorStatus(error: Error): number | undefined {
     : undefined;
 }
 
+// Programs call these addresses, whatever they send as `Accept`.
+const MACHINE_ROUTE = /^\/(?:\.well-known|api|health|oauth2)(?:[/?]|$)/u;
+// The addresses below /oauth2 that a player's browser opens itself.
+const BROWSER_OAUTH_ROUTE =
+  /^\/oauth2\/(?:authorize(?:\/[^/?]+)?|logout(?:\/(?:confirm|success))?)(?:\?|$)/u;
+
+/** A browser asks for a page. A script that can read the JSON error names that type as well. */
+function expectsPage(request: FastifyRequest): boolean {
+  const accepted = request.headers.accept?.toLowerCase() ?? '';
+  // The route wins over the raw address, which may spell it with percent escapes.
+  const route = request.routeOptions.url ?? request.url;
+  return (
+    accepted.includes('text/html') &&
+    !accepted.includes('application/json') &&
+    (BROWSER_OAUTH_ROUTE.test(route) || !MACHINE_ROUTE.test(route))
+  );
+}
+
+export const ERROR_PAGE_HEADERS = {
+  'content-security-policy': PAGE_CONTENT_SECURITY_POLICY,
+  'referrer-policy': 'no-referrer',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+} as const;
+
+/** The page for a browser on a page address. Undefined means that the caller gets JSON. */
+export function errorPageFor(
+  request: FastifyRequest,
+  error: Pick<ErrorPageInput, 'message' | 'retryAfterSeconds' | 'statusCode'>,
+): string | undefined {
+  const [path = '/'] = request.url.split('?');
+  return expectsPage(request) ? renderErrorPage({ ...error, path }) : undefined;
+}
+
 async function sendError(
+  request: FastifyRequest,
   reply: FastifyReply,
   statusCode: number,
   code: ApiErrorCode,
   message: string,
 ): Promise<void> {
   void reply.header('cache-control', 'no-store');
+  const retryAfterSeconds = Number(reply.getHeader('retry-after'));
+  const page = errorPageFor(request, {
+    message,
+    ...(Number.isNaN(retryAfterSeconds) ? {} : { retryAfterSeconds }),
+    statusCode,
+  });
+  if (page !== undefined) {
+    await reply
+      .status(statusCode)
+      .headers(ERROR_PAGE_HEADERS)
+      .type('text/html; charset=utf-8')
+      .send(page);
+    return;
+  }
   if (statusCode === 401 && code === 'unauthorized') {
     void reply.header('www-authenticate', 'Bearer');
   } else if (statusCode === 403 && code === 'insufficient_scope') {

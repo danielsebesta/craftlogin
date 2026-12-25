@@ -1,7 +1,10 @@
 import type { FastifyInstance, FastifySchema } from 'fastify';
 
-import { CONSOLE_CLIENT_ID } from '../developers/console-client.js';
+import { APP_SEARCH_MAX_LENGTH } from '../developers/app-management.js';
+import { FIRST_PARTY_CLIENT_IDS } from '../developers/console-client.js';
 import { english } from '../locales/en.js';
+import { REVIEW_LOSSES, REVIEW_ORIGINS } from './console/notices.js';
+import { BLOCKED_FILTER, DEVELOPER_SEARCH_MAX_LENGTH } from './console/search.js';
 
 const operations = english.api.documentation.operations;
 const appNameJsonSchema = {
@@ -16,6 +19,10 @@ const redirectUriJsonSchema = {
   pattern: '^(?:https://|http://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::|/))',
   type: 'string',
 };
+
+// Registered client ids are `cl_` plus 32 base64url characters; the seeded
+// first-party clients keep fixed public ids instead.
+const CLIENT_ID_PATTERN = `^(?:${FIRST_PARTY_CLIENT_IDS.join('|')}|cl_[A-Za-z0-9_-]{32})$`;
 
 export const ERROR_RESPONSE_SCHEMA_ID = 'craftlogin.error-response';
 export const USER_RESPONSE_SCHEMA_ID = 'craftlogin.user-response';
@@ -145,7 +152,6 @@ const csrfHeadersSchema = {
 };
 
 const csrfFormProperty = { maxLength: 128, minLength: 1, type: 'string' };
-const appVerificationNoteProperty = { maxLength: 500, type: 'string' };
 const developerRoleProperty = { enum: ['developer', 'admin'], type: 'string' };
 const minecraftUuidProperty = {
   format: 'uuid',
@@ -328,7 +334,9 @@ export function registerSharedSchemas(server: FastifyInstance): void {
 const interactionPageQuerySchema = {
   additionalProperties: false,
   properties: {
-    confirm: { enum: ['incorrect'], type: 'string' },
+    confirm: { enum: ['exhausted', 'expired', 'incorrect'], type: 'string' },
+    method: { enum: ['online', 'skin'], type: 'string' },
+    skin: { enum: ['invalid', 'limited', 'not-found', 'unavailable'], type: 'string' },
   },
   type: 'object',
 };
@@ -373,6 +381,7 @@ export const interactionStatusRouteSchema: FastifySchema = {
     200: verificationStatusSchema,
     400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     409: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    410: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
@@ -402,12 +411,21 @@ export const skinVerificationStartRouteSchema: FastifySchema = {
   response: {
     303: { type: 'null' },
     400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    409: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    503: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
   },
   summary: operations.skinVerificationStart.summary,
+  tags: ['Interactions'],
+};
+
+export const skinVerificationDiscardRouteSchema: FastifySchema = {
+  description: operations.skinVerificationDiscard.description,
+  params: interactionParamsSchema,
+  response: {
+    303: { type: 'null' },
+    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  },
+  summary: operations.skinVerificationDiscard.summary,
   tags: ['Interactions'],
 };
 
@@ -484,6 +502,7 @@ export const skinVerificationStatusRouteSchema: FastifySchema = {
     200: verificationStatusSchema,
     400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     409: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    410: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     503: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
@@ -581,7 +600,10 @@ export const accountPageRouteSchema: FastifySchema = {
   querystring: {
     additionalProperties: false,
     properties: {
+      deleted: { enum: ['1'], type: 'string' },
       revoked: { enum: ['1'], type: 'string' },
+      signin: { enum: ['failed'], type: 'string' },
+      stale: { enum: ['1'], type: 'string' },
     },
     type: 'object',
   },
@@ -593,10 +615,54 @@ export const accountPageRouteSchema: FastifySchema = {
   },
 };
 
+export const accountSignInRouteSchema: FastifySchema = {
+  hide: true,
+  response: {
+    303: { type: 'null' },
+    429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  },
+};
+
+export const accountCallbackRouteSchema: FastifySchema = {
+  hide: true,
+  querystring: {
+    additionalProperties: false,
+    properties: {
+      code: { maxLength: 512, type: 'string' },
+      error: { maxLength: 512, type: 'string' },
+      error_description: { maxLength: 2_048, type: 'string' },
+      iss: { format: 'uri', maxLength: 2_048, type: 'string' },
+      state: { maxLength: 512, type: 'string' },
+    },
+    type: 'object',
+  },
+  response: {
+    303: { type: 'null' },
+    400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  },
+};
+
+export const accountDeletePageRouteSchema: FastifySchema = {
+  hide: true,
+  response: {
+    200: htmlResponseSchema,
+    303: { type: 'null' },
+    429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  },
+};
+
 export const accountDeleteRouteSchema: FastifySchema = {
   body: {
     additionalProperties: false,
     properties: {
+      step: { enum: ['sign-out'], type: 'string' },
       token: { pattern: '^[0-9a-f]{64}$', type: 'string' },
     },
     required: ['token'],
@@ -606,9 +672,8 @@ export const accountDeleteRouteSchema: FastifySchema = {
   response: {
     303: { type: 'null' },
     400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    500: htmlResponseSchema,
     default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
   },
 };
@@ -617,10 +682,7 @@ export const accountRevokeRouteSchema: FastifySchema = {
   body: {
     additionalProperties: false,
     properties: {
-      client: {
-        pattern: `^(?:${CONSOLE_CLIENT_ID}|cl_[A-Za-z0-9_-]{32})$`,
-        type: 'string',
-      },
+      client: { pattern: CLIENT_ID_PATTERN, type: 'string' },
       token: { pattern: '^[0-9a-f]{64}$', type: 'string' },
     },
     required: ['client', 'token'],
@@ -630,7 +692,6 @@ export const accountRevokeRouteSchema: FastifySchema = {
   response: {
     303: { type: 'null' },
     400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
@@ -713,6 +774,7 @@ export const appRegistrationRouteSchema: FastifySchema = {
     400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    409: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
     default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
@@ -750,15 +812,10 @@ export const appDeleteRouteSchema: FastifySchema = {
   tags: ['Applications'],
 };
 
-// Registered client ids are `cl_` plus 32 base64url characters; the seeded
-// Developer Console keeps a fixed public id instead.
 const appClientIdParamsSchema = {
   additionalProperties: false,
   properties: {
-    clientId: {
-      pattern: `^(?:${CONSOLE_CLIENT_ID}|cl_[A-Za-z0-9_-]{32})$`,
-      type: 'string',
-    },
+    clientId: { pattern: CLIENT_ID_PATTERN, type: 'string' },
   },
   required: ['clientId'],
   type: 'object',
@@ -816,61 +873,55 @@ export const developerCallbackRouteSchema: FastifySchema = {
   },
 };
 
-export const developerDashboardRouteSchema: FastifySchema = {
+const consolePageResponses = {
+  200: htmlResponseSchema,
+  303: { type: 'null' },
+  400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+};
+// A form answers with a redirect. Routes that show the page again add its status codes.
+const consoleFormResponses = {
+  303: { type: 'null' },
+  400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+};
+const csrfFormBodySchema = {
+  additionalProperties: false,
+  properties: { csrfToken: csrfFormProperty },
+  required: ['csrfToken'],
+  type: 'object',
+};
+const reviewLossProperty = { enum: [...REVIEW_LOSSES], type: 'string' };
+// Digits only, so a page is never negative, fractional or in exponent form.
+const listPageProperty = { pattern: '^[1-9]\\d{0,5}$', type: 'string' };
+
+// A saved or old address may name a notice that no longer exists. `shownNotice` ignores it, so the
+// page still opens, and the schema only bounds the length.
+const noticeProperty = { maxLength: 64, type: 'string' };
+
+function consoleQuerySchema(properties: Readonly<Record<string, unknown>>): object {
+  return { additionalProperties: false, properties, type: 'object' };
+}
+
+export const developerSignedOutRouteSchema: FastifySchema = {
   hide: true,
-  querystring: {
-    additionalProperties: false,
-    properties: {
-      notice: {
-        enum: [
-          'developer-unverified',
-          'developer-verified',
-          'invalid-form',
-          'last-admin',
-          'not-found',
-          'owner-protected',
-          'secret-unavailable',
-          'session-revoked',
-          'skin-verification-disabled',
-          'skin-verification-enabled',
-          'verification-approved',
-          'verification-rejected',
-          'verification-requested',
-          'verification-revoked',
-          'verification-unavailable',
-        ],
-        type: 'string',
-      },
-    },
-    type: 'object',
-  },
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: { 200: htmlResponseSchema, default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` } },
 };
 
-export const developerSessionRevokeRouteSchema: FastifySchema = {
-  body: {
-    additionalProperties: false,
-    properties: {
-      csrfToken: csrfFormProperty,
-      sessionKey: { pattern: '^[0-9a-f]{64}$', type: 'string' },
-    },
-    required: ['csrfToken', 'sessionKey'],
-    type: 'object',
-  },
+export const developerAppsRouteSchema: FastifySchema = {
   hide: true,
-  response: {
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  querystring: consoleQuerySchema({ notice: noticeProperty }),
+  response: consolePageResponses,
+};
+
+export const developerAppNewRouteSchema: FastifySchema = {
+  hide: true,
+  response: consolePageResponses,
 };
 
 export const developerAppCreateRouteSchema: FastifySchema = {
@@ -887,126 +938,52 @@ export const developerAppCreateRouteSchema: FastifySchema = {
   },
   hide: true,
   response: {
+    ...consoleFormResponses,
     201: htmlResponseSchema,
-    400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+    400: htmlResponseSchema,
+    409: htmlResponseSchema,
   },
 };
 
-export const developerAppDeleteRouteSchema: FastifySchema = {
-  body: {
-    additionalProperties: false,
-    properties: { csrfToken: csrfFormProperty },
-    required: ['csrfToken'],
-    type: 'object',
-  },
+export const developerAppGeneralRouteSchema: FastifySchema = {
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  querystring: consoleQuerySchema({ lost: reviewLossProperty, notice: noticeProperty }),
+  response: consolePageResponses,
 };
 
 export const developerAppDeleteConfirmRouteSchema: FastifySchema = {
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: consolePageResponses,
 };
 
-export const developerAppIconRouteSchema: FastifySchema = {
+export const developerAppDeleteRouteSchema: FastifySchema = {
+  body: csrfFormBodySchema,
   hide: true,
   params: appIdParamsSchema,
-  querystring: {
-    additionalProperties: false,
-    properties: {
-      notice: {
-        enum: ['icon-removed', 'icon-saved'],
-        type: 'string',
-      },
-    },
-    type: 'object',
-  },
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: consoleFormResponses,
 };
 
 // The body is parsed by @fastify/multipart, so only params and responses are declared.
 export const developerAppIconUploadRouteSchema: FastifySchema = {
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    303: { type: 'null' },
-    400: htmlResponseSchema,
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    413: htmlResponseSchema,
-    429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: { ...consoleFormResponses, 400: htmlResponseSchema, 413: htmlResponseSchema },
 };
 
 export const developerAppIconDeleteRouteSchema: FastifySchema = {
-  body: {
-    additionalProperties: false,
-    properties: { csrfToken: csrfFormProperty },
-    required: ['csrfToken'],
-    type: 'object',
-  },
+  body: csrfFormBodySchema,
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: consoleFormResponses,
 };
 
-export const developerAppRedirectsRouteSchema: FastifySchema = {
+export const developerAppOAuth2RouteSchema: FastifySchema = {
   hide: true,
   params: appIdParamsSchema,
-  querystring: {
-    additionalProperties: false,
-    properties: {
-      notice: {
-        enum: ['redirects-saved'],
-        type: 'string',
-      },
-    },
-    type: 'object',
-  },
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  querystring: consoleQuerySchema({ lost: reviewLossProperty, notice: noticeProperty }),
+  response: consolePageResponses,
 };
 
 export const developerAppRedirectsUpdateRouteSchema: FastifySchema = {
@@ -1021,63 +998,26 @@ export const developerAppRedirectsUpdateRouteSchema: FastifySchema = {
   },
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    400: htmlResponseSchema,
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: { ...consoleFormResponses, 400: htmlResponseSchema },
 };
 
 export const developerAppSecretRouteSchema: FastifySchema = {
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: consolePageResponses,
 };
 
 export const developerAppSecretResetRouteSchema: FastifySchema = {
-  body: {
-    additionalProperties: false,
-    properties: { csrfToken: csrfFormProperty },
-    required: ['csrfToken'],
-    type: 'object',
-  },
+  body: csrfFormBodySchema,
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: { ...consoleFormResponses, 200: htmlResponseSchema },
 };
 
 export const developerAppSkinVerificationRouteSchema: FastifySchema = {
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: consolePageResponses,
 };
 
 export const developerAppSkinVerificationUpdateRouteSchema: FastifySchema = {
@@ -1092,26 +1032,14 @@ export const developerAppSkinVerificationUpdateRouteSchema: FastifySchema = {
   },
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: consoleFormResponses,
 };
 
 export const developerAppVerificationRouteSchema: FastifySchema = {
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  querystring: consoleQuerySchema({ notice: noticeProperty }),
+  response: consolePageResponses,
 };
 
 export const developerAppVerificationRequestRouteSchema: FastifySchema = {
@@ -1119,21 +1047,27 @@ export const developerAppVerificationRequestRouteSchema: FastifySchema = {
     additionalProperties: false,
     properties: {
       csrfToken: csrfFormProperty,
-      note: appVerificationNoteProperty,
+      // Above the stored limit, because a browser sends every line break as two characters.
+      note: { maxLength: 1_000, type: 'string' },
     },
     required: ['csrfToken'],
     type: 'object',
   },
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    429: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: { ...consoleFormResponses, 400: htmlResponseSchema },
+};
+
+export const developerReviewsRouteSchema: FastifySchema = {
+  hide: true,
+  querystring: consoleQuerySchema({ notice: noticeProperty }),
+  response: consolePageResponses,
+};
+
+export const developerAppVerificationRemoveRouteSchema: FastifySchema = {
+  hide: true,
+  params: appIdParamsSchema,
+  response: consolePageResponses,
 };
 
 export const developerAppVerificationDecisionRouteSchema: FastifySchema = {
@@ -1142,20 +1076,54 @@ export const developerAppVerificationDecisionRouteSchema: FastifySchema = {
     properties: {
       csrfToken: csrfFormProperty,
       decision: { enum: ['approve', 'reject', 'revoke'], type: 'string' },
+      origin: { enum: [...REVIEW_ORIGINS], type: 'string' },
       revision: { pattern: '^\\d{1,9}$', type: 'string' },
     },
-    required: ['csrfToken', 'decision', 'revision'],
+    required: ['csrfToken', 'decision', 'origin', 'revision'],
     type: 'object',
   },
   hide: true,
   params: appIdParamsSchema,
-  response: {
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
+  response: consoleFormResponses,
+};
+
+export const developerAllAppsRouteSchema: FastifySchema = {
+  hide: true,
+  querystring: consoleQuerySchema({
+    notice: noticeProperty,
+    page: listPageProperty,
+    q: { maxLength: APP_SEARCH_MAX_LENGTH, type: 'string' },
+  }),
+  response: consolePageResponses,
+};
+
+export const developerListRouteSchema: FastifySchema = {
+  hide: true,
+  querystring: consoleQuerySchema({
+    filter: { enum: [BLOCKED_FILTER], type: 'string' },
+    page: listPageProperty,
+    q: { maxLength: DEVELOPER_SEARCH_MAX_LENGTH, type: 'string' },
+  }),
+  response: consolePageResponses,
+};
+
+export const developerDetailRouteSchema: FastifySchema = {
+  hide: true,
+  params: developerUuidParamsSchema,
+  querystring: consoleQuerySchema({ notice: noticeProperty }),
+  response: consolePageResponses,
+};
+
+export const developerRoleRouteSchema: FastifySchema = {
+  body: {
+    additionalProperties: false,
+    properties: { csrfToken: csrfFormProperty, role: developerRoleProperty },
+    required: ['csrfToken', 'role'],
+    type: 'object',
   },
+  hide: true,
+  params: developerUuidParamsSchema,
+  response: consoleFormResponses,
 };
 
 export const developerVerificationDecisionRouteSchema: FastifySchema = {
@@ -1170,83 +1138,46 @@ export const developerVerificationDecisionRouteSchema: FastifySchema = {
   },
   hide: true,
   params: developerUuidParamsSchema,
-  response: {
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: consoleFormResponses,
 };
 
-export const developerLogoutRouteSchema: FastifySchema = {
-  body: {
-    additionalProperties: false,
-    properties: { csrfToken: csrfFormProperty },
-    required: ['csrfToken'],
-    type: 'object',
-  },
+export const developerBlockConfirmRouteSchema: FastifySchema = {
   hide: true,
-  response: {
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  params: developerUuidParamsSchema,
+  response: consolePageResponses,
 };
 
-export const developerGrantRouteSchema: FastifySchema = {
+export const developerBlockRouteSchema: FastifySchema = {
+  body: csrfFormBodySchema,
+  hide: true,
+  params: developerUuidParamsSchema,
+  response: consoleFormResponses,
+};
+
+export const developerSessionsRouteSchema: FastifySchema = {
+  hide: true,
+  querystring: consoleQuerySchema({ notice: noticeProperty }),
+  response: consolePageResponses,
+};
+
+export const developerSessionRevokeRouteSchema: FastifySchema = {
   body: {
     additionalProperties: false,
     properties: {
       csrfToken: csrfFormProperty,
-      role: developerRoleProperty,
-      uuid: { maxLength: 64, minLength: 1, type: 'string' },
+      sessionKey: { pattern: '^[0-9a-f]{64}$', type: 'string' },
     },
-    required: ['csrfToken', 'role', 'uuid'],
+    required: ['csrfToken', 'sessionKey'],
     type: 'object',
   },
   hide: true,
-  response: {
-    303: { type: 'null' },
-    400: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: consoleFormResponses,
 };
 
-export const developerRevokeRouteSchema: FastifySchema = {
-  body: {
-    additionalProperties: false,
-    properties: { csrfToken: csrfFormProperty },
-    required: ['csrfToken'],
-    type: 'object',
-  },
+export const developerLogoutRouteSchema: FastifySchema = {
+  body: csrfFormBodySchema,
   hide: true,
-  params: developerUuidParamsSchema,
-  response: {
-    303: { type: 'null' },
-    401: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    403: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
-};
-
-export const developerRevokeConfirmRouteSchema: FastifySchema = {
-  hide: true,
-  params: developerUuidParamsSchema,
-  response: {
-    200: htmlResponseSchema,
-    303: { type: 'null' },
-    404: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    500: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-    default: { $ref: `${ERROR_RESPONSE_SCHEMA_ID}#` },
-  },
+  response: consoleFormResponses,
 };
 
 export const developerAssetRouteSchema: FastifySchema = {

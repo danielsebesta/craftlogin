@@ -4,8 +4,8 @@ import type { FastifyRequest } from 'fastify';
 
 export const CONSOLE_SOURCE_HEADER = 'x-craftlogin-console-source';
 
-// The console exchanges its code over loopback, inside this process, so a key
-// that never leaves memory is enough to tell its requests from forged headers.
+// The console and the account page exchange their codes over loopback, inside this process,
+// so a key that never leaves memory is enough to tell these requests from forged headers.
 const processKey = randomBytes(32);
 
 export function signConsoleSource(address: string): string {
@@ -13,8 +13,8 @@ export function signConsoleSource(address: string): string {
 }
 
 /**
- * The address to charge for a request. Console exchanges arrive from 127.0.0.1;
- * charging that address would let one visitor use up every developer's sign-in budget.
+ * The address to charge for a request. First-party exchanges arrive from 127.0.0.1;
+ * charging that address would let one visitor use up everybody's sign-in budget.
  */
 export function chargedAddress(request: Pick<FastifyRequest, 'headers' | 'ip'>): string {
   const header = request.headers[CONSOLE_SOURCE_HEADER];

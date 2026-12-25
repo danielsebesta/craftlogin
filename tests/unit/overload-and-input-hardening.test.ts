@@ -278,6 +278,6 @@ describe('upstream isolation', (): void => {
         findProfileById: () => Promise.resolve(undefined),
         findProfileByName: () => Promise.resolve({ username: 'Renamed', uuid: 'previous-holder' }),
       }),
-    ).resolves.toBe(playerUuid);
+    ).resolves.toEqual({ username: 'Renamed', uuid: playerUuid });
   });
 });

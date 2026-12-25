@@ -98,7 +98,8 @@ export interface AvatarLogger {
 }
 
 export class CachedAvatarService implements AvatarService {
-  private readonly renderBudget = new WorkBudget(2, 32);
+  // The queue holds a full administrator list, whose faces are all requested at once.
+  private readonly renderBudget = new WorkBudget(2, 64);
   private readonly publicFetch: typeof fetch;
   private readonly inFlightRenders = new Map<string, Promise<AvatarLookupResult>>();
   private readonly inFlightRequests = new Map<string, Promise<AvatarLookupResult>>();

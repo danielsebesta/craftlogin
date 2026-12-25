@@ -7,7 +7,9 @@ import { PrismaAppManager } from '../../src/developers/app-management.js';
 import { PrismaDeveloperAccessRepository } from '../../src/developers/developer-repository.js';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import { createDatabaseClient } from '../../src/infrastructure/database.js';
+import { createLogger } from '../../src/logging/logger.js';
 
+const CREATED_AT = new Date('2026-01-02T03:04:05.000Z');
 const databaseUrl = requireDatabaseUrl();
 
 describe('PostgreSQL application verification', (): void => {
@@ -45,7 +47,7 @@ describe('PostgreSQL application verification', (): void => {
     const name = `Verification app ${clientId}`;
     const app = await createApp(databaseClient, { clientId, name, ownerUuid });
     const apps = new PrismaAppManager(databaseClient);
-    const directory = new PrismaClientDirectory(databaseClient);
+    const directory = new PrismaClientDirectory(databaseClient, createLogger('silent'));
 
     await expect(apps.requestVerification(app.id, ownerUuid, 'Community project')).resolves.toBe(
       'applied',
@@ -60,6 +62,7 @@ describe('PostgreSQL application verification', (): void => {
     expect(queued.verificationRequestedAt).toBeTypeOf('string');
     // The consent screen stays unlabelled until an administrator decides.
     await expect(directory.findClient(clientId)).resolves.toEqual({
+      createdAt: CREATED_AT,
       name,
       skinVerificationEnabled: false,
       verified: false,
@@ -70,6 +73,7 @@ describe('PostgreSQL application verification', (): void => {
     expect(verified.verification).toBe('verified');
     expect(verified.verificationNote).toBeUndefined();
     await expect(directory.findClient(clientId)).resolves.toEqual({
+      createdAt: CREATED_AT,
       name,
       skinVerificationEnabled: false,
       verified: true,
@@ -91,6 +95,7 @@ describe('PostgreSQL application verification', (): void => {
     expect(withdrawn.verification).toBe('none');
     expect(withdrawn.verificationRequestedAt).toBeUndefined();
     await expect(directory.findClient(clientId)).resolves.toEqual({
+      createdAt: CREATED_AT,
       name,
       skinVerificationEnabled: false,
       verified: false,
@@ -148,6 +153,7 @@ async function createApp(
     data: {
       clientId: input.clientId,
       clientSecretHash: null,
+      createdAt: CREATED_AT,
       name: input.name,
       ownerUuid: input.ownerUuid,
       redirectUris: ['https://verification.example/callback'],
@@ -165,7 +171,7 @@ async function findApp(
   readonly verificationNote?: string;
   readonly verificationRequestedAt?: string;
 }> {
-  const listed = await apps.list(ownerUuid, 'developer');
+  const listed = await apps.list(ownerUuid);
   const app = listed.find((candidate): boolean => candidate.clientId === clientId);
   if (app === undefined) {
     throw new Error('The verification test application was not listed for its owner');

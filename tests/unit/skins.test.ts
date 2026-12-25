@@ -36,7 +36,10 @@ import {
   markerPalettes,
   skinMatchesMarker,
 } from '../../src/verification/skin-marker.js';
-import { SkinVerificationService } from '../../src/verification/skin-verification-service.js';
+import {
+  SkinVerificationResolutionError,
+  SkinVerificationService,
+} from '../../src/verification/skin-verification-service.js';
 import type {
   AuthenticatedMinecraftPlayer,
   VerificationStatus,
@@ -706,9 +709,13 @@ class MemoryChallenges {
 class MemoryVerification {
   public completedPlayer: AuthenticatedMinecraftPlayer | undefined;
   public claimed = false;
+  /** Set while there is no record that a player could still resolve. */
+  public ended: Exclude<VerificationStatus, { status: 'pending' }> | undefined;
 
   public claimInteraction(): Promise<VerificationClaim | null> {
-    if (this.claimed || this.completedPlayer !== undefined) return Promise.resolve(null);
+    if (this.claimed || this.completedPlayer !== undefined || this.ended !== undefined) {
+      return Promise.resolve(null);
+    }
     this.claimed = true;
     return Promise.resolve({
       claimId: 'verification-claim',
@@ -728,6 +735,7 @@ class MemoryVerification {
   }
 
   public getStatus(): Promise<VerificationStatus> {
+    if (this.ended !== undefined) return Promise.resolve(this.ended);
     return Promise.resolve(
       this.completedPlayer === undefined
         ? { code: 'ABCDEFGH', status: 'pending' }
@@ -799,6 +807,8 @@ describe('SkinVerificationService', (): void => {
     });
 
     const challenge = await service.start('interaction', 'Player');
+    // The player's own skin is kept for this challenge, so it can be downloaded and put back.
+    expect(challenge.originalBody).toEqual(skins.values.get(originalHash));
     expect(challenge).toMatchObject({
       height: 32,
       model: 'classic',
@@ -852,6 +862,71 @@ describe('SkinVerificationService', (): void => {
     expect(challenges.challenge).toBeDefined();
   });
 
+  describe('when the marked skin is worn but no record waits for it', (): void => {
+    async function wearMarkedSkin(): Promise<{
+      challenges: MemoryChallenges;
+      service: SkinVerificationService;
+      users: Users;
+      verification: MemoryVerification;
+    }> {
+      const challenges = new MemoryChallenges();
+      const verification = new MemoryVerification();
+      const players = new Players();
+      const skins = new Skins();
+      const users = new Users();
+      skins.values.set(originalHash, await createSkinPng([]));
+      const service = new SkinVerificationService(challenges, verification, players, skins, users, {
+        error: (): void => undefined,
+      });
+      skins.values.set(markedHash, (await service.start('interaction', 'Player')).body);
+      players.fresh = {
+        texture: { hash: markedHash, model: 'slim' },
+        username: 'Player',
+        uuid: skinVerificationUuid,
+      };
+      return { challenges, service, users, verification };
+    }
+
+    it('keeps the challenge of a code that ran out for the next code', async (): Promise<void> => {
+      const { challenges, service, users, verification } = await wearMarkedSkin();
+      verification.ended = { status: 'expired' };
+
+      await expect(service.check('interaction')).resolves.toEqual({ status: 'expired' });
+      expect(challenges.challenge).toBeDefined();
+      expect(challenges.claimed).toBe(false);
+      expect(users.writes).toEqual([]);
+
+      // "Try again" allocates a new record, and the skin the player wears resolves it.
+      verification.ended = undefined;
+      await expect(service.check('interaction')).resolves.toMatchObject({ status: 'verified' });
+      expect(users.writes).toEqual([{ username: 'Player', uuid: skinVerificationUuid }]);
+    });
+
+    it('does not mind that the challenge is gone as well', async (): Promise<void> => {
+      const { challenges, service, verification } = await wearMarkedSkin();
+      verification.ended = { status: 'expired' };
+      challenges.releaseCheck = (): Promise<boolean> => Promise.resolve(false);
+
+      await expect(service.check('interaction')).resolves.toEqual({ status: 'expired' });
+    });
+
+    it.each<Exclude<VerificationStatus, { status: 'pending' }>>([
+      {
+        player: { username: 'Other', uuid: skinVerificationUuid },
+        resolvedAt: '2026-09-12T00:00:00.000Z',
+        status: 'verified',
+      },
+      { finalized: true, status: 'expired' },
+    ])('drops the challenge once an identity is known: $status', async (ended): Promise<void> => {
+      const { challenges, service, users, verification } = await wearMarkedSkin();
+      verification.ended = ended;
+
+      await expect(service.check('interaction')).resolves.toEqual(ended);
+      expect(challenges.challenge).toBeUndefined();
+      expect(users.writes).toEqual([]);
+    });
+  });
+
   it('provides a modern classic template when the signed profile uses a default skin', async (): Promise<void> => {
     const challenges = new MemoryChallenges();
     const players = new Players();
@@ -865,10 +940,26 @@ describe('SkinVerificationService', (): void => {
       { error: (): void => undefined },
     );
 
-    await expect(service.start('interaction', 'Player')).resolves.toMatchObject({
-      height: 64,
-      model: 'classic',
-      username: 'Player',
-    });
+    const challenge = await service.start('interaction', 'Player');
+    expect(challenge).toMatchObject({ height: 64, model: 'classic', username: 'Player' });
+    // A generated template is not the player's skin, so there is nothing to offer as a backup.
+    expect(challenge.originalBody).toBeUndefined();
+  });
+
+  it('refuses a challenge when the skin a player has cannot be read', async (): Promise<void> => {
+    const challenges = new MemoryChallenges();
+    const service = new SkinVerificationService(
+      challenges,
+      new MemoryVerification(),
+      new Players(),
+      new Skins(),
+      new Users(),
+      { error: (): void => undefined },
+    );
+
+    await expect(service.start('interaction', 'Player')).rejects.toBeInstanceOf(
+      SkinVerificationResolutionError,
+    );
+    expect(challenges.challenge).toBeUndefined();
   });
 });

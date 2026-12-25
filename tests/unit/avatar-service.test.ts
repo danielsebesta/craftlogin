@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { setTimeout } from 'node:timers/promises';
 
 import { describe, expect, it } from 'vitest';
 
@@ -6,8 +7,9 @@ import type { AvatarRenderer } from '../../src/avatars/renderer.js';
 import { CachedAvatarService } from '../../src/avatars/service.js';
 import type { SkinTexture, TexturePixels } from '../../src/avatars/skin-texture.js';
 import type { AvatarRenderOptions, MinecraftSkinModel } from '../../src/avatars/types.js';
+import { ADMIN_PAGE_SIZE } from '../../src/developers/paging.js';
 import type { CachedValue, MinecraftCache } from '../../src/mojang/cache.js';
-import type { MinecraftPlayerLookup } from '../../src/mojang/client.js';
+import { HttpMojangClient, type MinecraftPlayerLookup } from '../../src/mojang/client.js';
 import {
   offlinePlayerUuid,
   selectDefaultSkin,
@@ -87,6 +89,74 @@ describe('CachedAvatarService', (): void => {
     ]);
     if (first.status === 'found') {
       expect(first.image.etag).toMatch(/^"[A-Za-z0-9_-]+"$/u);
+    }
+  });
+
+  it('asks Mojang once for a face that is shown again', async (): Promise<void> => {
+    const skin = await createSkinPng([]);
+    const cache = new RecordingCache();
+    const requests: string[] = [];
+    const service = new CachedAvatarService({
+      cache,
+      defaultSkins: defaultSkins(skin),
+      players: new HttpMojangClient({
+        cache,
+        fetch: (input): Promise<Response> => {
+          requests.push(input instanceof Request ? input.url : input.toString());
+          return Promise.resolve(
+            Response.json({ id: playerUuid.replaceAll('-', ''), name: 'Player' }),
+          );
+        },
+      }),
+      renderer: new RecordingRenderer(),
+      skins: skinStore(skin),
+    });
+
+    for (let view = 0; view < 5; view += 1) {
+      const face = await service.render(playerUuid, { layers: 'all', size: 32, view: 'face' });
+      expect(face.status).toBe('found');
+    }
+
+    expect(requests).toHaveLength(1);
+  });
+
+  it('draws every face of an administrator list that nobody has seen before', async (): Promise<void> => {
+    const skin = await createSkinPng([]);
+    const uuids = Array.from({ length: ADMIN_PAGE_SIZE + 1 }, () => randomUUID());
+    const textureOf = (uuid: string): string => uuid.replaceAll('-', '').repeat(2);
+    const cache = new RecordingCache();
+    const upstream = new HttpMojangClient({
+      cache,
+      fetch: async (input): Promise<Response> => {
+        await setTimeout(5);
+        const id = new URL(input instanceof Request ? input.url : input).pathname.split('/').at(-1);
+        return Response.json({ id, name: 'Player' });
+      },
+    });
+    // A browser with HTTP/2 sends all of these at once. Each player needs an own request to
+    // Mojang and, with an own skin, an own picture.
+    const service = new CachedAvatarService({
+      cache,
+      defaultSkins: missingDefaultSkins(),
+      players: {
+        findProfileById: async (uuid): ReturnType<MinecraftPlayerLookup['findProfileById']> => {
+          const profile = await upstream.findProfileById(uuid);
+          return profile === undefined
+            ? undefined
+            : { ...profile, texture: { hash: textureOf(uuid), model: 'slim' } };
+        },
+        findProfileByName: (): Promise<undefined> => Promise.resolve(undefined),
+      },
+      renderer: new RecordingRenderer(),
+      skins: skinStore(skin),
+    });
+
+    // The second time only the drawing is missing, so nothing spreads the work.
+    for (const layers of ['all', 'base'] as const) {
+      const faces = await Promise.all(
+        uuids.map((uuid) => service.render(uuid, { layers, size: 32, view: 'face' })),
+      );
+      expect(faces.filter(({ status }) => status !== 'found')).toEqual([]);
     }
   });
 

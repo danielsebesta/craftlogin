@@ -1,42 +1,123 @@
 export const english = {
   account: {
-    connectedHeading: 'Connected services',
+    accessEndsLabel: 'Access ends',
+    activeSignIns: (count: number): string => `${count.toString()} active sign-ins`,
+    connectedEmpty: 'No application is connected. Applications you sign in to appear here.',
+    connectedHeading: 'Connected applications',
+    connectedLead:
+      'These applications can use your Minecraft identity. Disconnecting one ends its access at once.',
+    connectedSinceLabel: 'Connected',
     deleteAction: 'Delete my account',
     deleteHeading: 'Delete account',
-    deleteLead:
-      'Permanently deletes your CraftLogin identity record, disconnects every application, and signs this browser out. You can come back any time by verifying your Minecraft account again.',
-    durableNote:
-      'All active application authorizations appear here, including sign-ins without offline access. Disconnecting an app revokes its access and refresh tokens.',
-    emptyConnected: 'Applications you authorize will appear here.',
+    deleteLead: 'Removes your account and disconnects every application.',
+    deletePage: {
+      cancelAction: 'Cancel',
+      confirmAction: 'Delete my account',
+      consequences: {
+        applications: 'Every connected application is disconnected.',
+        appsDeleted: (count: number): string =>
+          count === 1
+            ? '1 application will be deleted.'
+            : `${count.toString()} applications will be deleted.`,
+        appsKept: (count: number): string =>
+          count === 1
+            ? '1 verified application will keep running.'
+            : `${count.toString()} verified applications will keep running.`,
+        developer:
+          'Applications you created are deleted. Verified ones keep running without an owner.',
+        record:
+          'You can sign in with the same Minecraft account later, but that creates a new record and brings none of this back.',
+        retained: {
+          administrator:
+            'This CraftLogin needs an administrator, so your administrator access and the applications you created stay.',
+          blocked:
+            'An administrator blocked this account. The block and the applications you created stay.',
+        },
+      },
+      heading: 'Delete your account?',
+      lead: 'This happens at once and cannot be undone.',
+      title: 'Delete your account',
+    },
+    deleted: {
+      heading: 'Your account was deleted.',
+      lead: 'Every connected application was disconnected, and this browser is signed out.',
+      title: 'Account deleted',
+    },
+    deletionFailed: {
+      heading: 'Your account could not be deleted.',
+      lead: 'Something went wrong on our side. Please try again in a moment.',
+      retryAction: 'Try again',
+      title: 'Account not deleted',
+    },
     heading: 'Your account',
-    identityHeading: 'Minecraft identity',
-    lead: 'See which applications can keep working with your Minecraft account and disconnect them.',
-    notSignedIn: {
-      heading: 'Sign in to view your account',
-      homeAction: 'Back to CraftLogin',
-      lead: 'This page lists the applications that keep working with your Minecraft account between visits. You are signed in automatically while you approve an app by joining the server or with Microsoft. A skin sign-in cannot manage your account.',
-      title: 'CraftLogin account',
+    lead: 'Your Minecraft identity and the applications that use it.',
+    notices: {
+      revoked: 'The application was disconnected.',
+      stale: 'That form was out of date, so nothing was changed. Please try again.',
+    },
+    permissions: {
+      offlineAccess: 'Stays connected after you sign out',
+      openid: 'Minecraft UUID',
+      profile: 'Username and avatar',
     },
     revokeAction: 'Disconnect',
-    revokedNotice: 'The app was disconnected and its saved sessions were revoked.',
-    scopesLabel: 'Permissions',
-    sessionsLabel: 'Active sessions',
-    signedInLabel: 'Signed in',
+    signIn: {
+      action: 'Sign in with Minecraft',
+      failed: 'You are not signed in. The sign-in was cancelled or did not finish.',
+      heading: 'Sign in to your account',
+      hint: 'Join a Minecraft server or sign in with Microsoft. Changing your skin is not enough to open this page.',
+      lead: 'See which applications use your Minecraft identity, disconnect them, or delete your account.',
+      title: 'CraftLogin account',
+    },
+    signOutAction: 'Sign out',
+    signOutFailed: {
+      heading: 'Your account was deleted, but signing out did not finish.',
+      lead: 'This browser or another one may still be signed in. Wait a moment, then finish signing out.',
+      retryAction: 'Finish signing out',
+      title: 'Sign-out not finished',
+    },
     signedInSinceLabel: 'Signed in since',
     title: 'Your account',
-    usernameLabel: 'Minecraft username',
     uuidLabel: 'Minecraft UUID',
-    validUntilLabel: 'Sessions valid until',
     verifiedBadge: 'Verified by CraftLogin',
   },
   authorizationError: {
-    codeLabel: 'Protocol error',
+    codeLabel: 'Error code',
     footer: 'No account information was shared.',
     heading: 'This sign-in request cannot continue.',
     message: 'Return to the app that sent you here and start sign-in again.',
     title: 'Sign-in request failed',
   },
+  errorPage: {
+    forbidden: 'You cannot do this.',
+    internal: {
+      heading: 'Something went wrong.',
+      lead: 'The problem is on our side. Please try again in a moment.',
+    },
+    notFound: {
+      heading: 'This page does not exist.',
+      lead: 'Check the address for a typing mistake.',
+    },
+    rateLimited: {
+      heading: 'Too many requests.',
+      hour: 'Try again in about an hour.',
+      minute: 'Wait about a minute, then try again.',
+      minutes: (count: number): string => `Try again in about ${count.toString()} minutes.`,
+    },
+    rejected: 'This did not work.',
+    wayBack: {
+      account: 'Back to your account',
+      console: 'Back to the console',
+    },
+  },
   common: {
+    contactAddress: 'contact@craftlogin.com',
+    copyButton: {
+      copied: 'Copied',
+      copy: 'Copy',
+      failed: 'Failed',
+      failedMessage: 'Copying was blocked. The text is selected, so you can copy it yourself.',
+    },
     legalDisclaimer: [
       'NOT AN OFFICIAL MINECRAFT SERVICE.',
       'NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.',
@@ -47,6 +128,7 @@ export const english = {
       { href: 'https://github.com/danielsebesta/craftlogin', label: 'GitHub' },
     ],
     footerLinksLabel: 'Footer',
+    homeAction: 'Back to CraftLogin',
     menuLabel: 'Menu',
     skipToContent: 'Skip to main content',
   },
@@ -56,7 +138,7 @@ export const english = {
       operations: {
         appRegistration: {
           description:
-            'Register an OAuth client owned by the authenticated developer. Confidential client secrets are returned once and stored only as an Argon2id hash.',
+            'Register an OAuth client owned by the authenticated developer. A developer can own up to 25 clients. Confidential client secrets are returned once and stored only as an Argon2id hash.',
           summary: 'Register an OAuth client',
         },
         appDelete: { summary: 'Delete an owned OAuth client' },
@@ -65,7 +147,7 @@ export const english = {
             'Return the application icon as a 64x64 PNG. Icons are uploaded by the client owner in the Developer Console and are used on the sign-in screen.',
           summary: 'Get an application icon',
         },
-        appList: { summary: 'List manageable OAuth clients' },
+        appList: { summary: 'List your OAuth clients' },
         avatarBack: {
           description:
             'Render a flat back view of the full player, including the worn cape when the account has one.',
@@ -171,6 +253,11 @@ export const english = {
             'Begin one-shot Microsoft OAuth verification with S256 PKCE and only the XboxLive.signin scope.',
           summary: 'Start Microsoft verification',
         },
+        skinVerificationDiscard: {
+          description:
+            'Discard the pending skin challenge so another username can be entered. A verified identity is not affected.',
+          summary: 'Choose another player for skin verification',
+        },
         skinVerificationDownload: { summary: 'Download the marked Minecraft skin' },
         skinVerificationStart: {
           description:
@@ -224,13 +311,15 @@ export const english = {
     },
     errors: {
       administratorRequired: 'Administrator access is required.',
+      appLimitReached:
+        'You have reached the limit of 25 applications. Delete one you no longer use, then try again.',
       appNotFound: 'The OAuth application was not found.',
       avatarNotFound: 'The Minecraft skin was not found.',
       avatarUnavailable: 'The Minecraft skin service is temporarily unavailable.',
       badRequest: 'The request is invalid.',
-      csrfInvalid: 'This form expired or came from an untrusted page. Refresh and try again.',
-      developerAuthenticationRequired: 'Sign in as a registered developer to continue.',
-      developerNotFound: 'The developer account was not found.',
+      csrfInvalid:
+        'This form expired or came from an untrusted page. Open the page again and repeat the step.',
+      developerAuthenticationRequired: 'Sign in to the Developer Console to continue.',
       forbidden: 'You do not have permission to perform this action.',
       internal: 'Something went wrong. Please try again.',
       interactionExpired: 'This verification request has expired. Return to the app and try again.',
@@ -238,9 +327,6 @@ export const english = {
       minecraftPlayerNotFound: 'That Minecraft Java player could not be found.',
       minecraftProfileUnavailable: 'The Minecraft profile service is temporarily unavailable.',
       minecraftSkinUnavailable: 'The Minecraft skin service is temporarily unavailable.',
-      microsoftSignInRejected: 'Microsoft sign-in could not continue. Start again and retry.',
-      microsoftSignInUnavailable:
-        'Microsoft account verification is temporarily unavailable. Try again shortly.',
       microsoftStateInvalid: 'This Microsoft sign-in attempt expired or is invalid. Start again.',
       insufficientScope: 'The access token does not grant access to the requested identity.',
       notFound: 'The requested resource was not found.',
@@ -255,27 +341,16 @@ export const english = {
   docs: {
     title: 'CraftLogin developer documentation',
     description: 'Integrate Minecraft Java Edition sign-in with standard OpenID Connect.',
-    tableOfContents: {
-      heading: 'On this page',
-      items: [
-        { href: '#quickstart', label: 'Quickstart' },
-        { href: '#flow', label: 'Authorization flow' },
-        { href: '#claims', label: 'Scopes and claims' },
-        { href: '#sessions', label: 'Tokens and logout' },
-        { href: '#api', label: 'API reference' },
-        { href: '#avatars', label: 'Avatars' },
-        { href: '#security', label: 'Security checklist' },
-      ],
-    },
+    tableOfContents: 'On this page',
     quickstart: {
       heading: 'Quickstart',
       intro:
-        'Register the exact callback URI in the Developer Console, then configure your OIDC library with discovery. Both public and confidential clients must use Authorization Code Flow with PKCE S256.',
+        'Create an application, then point your OpenID Connect library at CraftLogin. Every client uses the Authorization Code Flow with PKCE S256.',
       steps: [
         {
-          title: 'Register the client',
+          title: 'Create an application',
           detail:
-            'Choose a public client for browser, desktop, mobile, or distributed software. Choose confidential only when a trusted server can protect the client secret.',
+            'Sign in to the {consoleLink} with your Minecraft account and create one. Anyone can, and no approval is needed. Add your exact callback URI. Pick a confidential client only when a server you control can keep the secret. Everything else is a public client.',
         },
         {
           title: 'Configure discovery',
@@ -288,14 +363,16 @@ export const english = {
             'Persist the sub (UUID) claim as the account key. The Minecraft UUID remains stable when the player changes username.',
         },
       ],
+      consoleLinkLabel: 'Developer Console',
       configurationHeading: 'Suggested configuration',
       configurationCode:
         'CRAFTLOGIN_ISSUER=https://craftlogin.com\nCRAFTLOGIN_CLIENT_ID=cl_replace_me\nCRAFTLOGIN_CLIENT_SECRET=\nCRAFTLOGIN_REDIRECT_URI=https://example.com/auth/craftlogin/callback\nCRAFTLOGIN_POST_LOGOUT_REDIRECT_URI=https://example.com/',
+      placeholderNote: 'Replace the highlighted values with your own.',
       libraryNotice:
         'Do not implement OAuth, token exchange, or ID token validation yourself. Use a maintained OpenID Connect library for your framework.',
     },
     flow: {
-      heading: 'Authorization Code Flow',
+      heading: 'Authorization flow',
       intro:
         'Create a fresh state value, PKCE verifier, and S256 challenge for every attempt. Bind them to the initiating browser and consume them once in the callback.',
       authorizeHeading: '1. Redirect to authorization',
@@ -321,7 +398,8 @@ export const english = {
         { name: 'profile', detail: 'Receive the public username and avatar URL.' },
         {
           name: 'offline_access',
-          detail: 'Receive a refresh token for justified persistent access.',
+          detail:
+            'Receive a refresh token for justified persistent access. Send prompt=consent with it.',
         },
       ],
       claimHeading: 'Claim',
@@ -353,7 +431,7 @@ export const english = {
         {
           title: 'Refresh tokens',
           detail:
-            'Request offline_access only when needed. Store refresh tokens on a trusted server and replace the stored value after every successful rotation.',
+            'Request offline_access only when needed, and send prompt=consent with it. Without that prompt no refresh token is issued. Store refresh tokens on a trusted server and replace the stored value after every successful rotation.',
         },
         {
           title: 'Logout',
@@ -363,7 +441,7 @@ export const english = {
       ],
     },
     api: {
-      heading: 'Integration API',
+      heading: 'API reference',
       intro:
         'These are the public endpoints an integrating application may need. Prefer discovery over hardcoding OAuth endpoint URLs.',
       methodHeading: 'Method',
@@ -429,7 +507,9 @@ export const english = {
       openApiAction: 'Open openapi.yaml',
     },
     avatars: {
-      heading: 'Avatar and texture API',
+      heading: 'Avatars and textures',
+      parameterHeading: 'Parameter',
+      valueHeading: 'Values',
       intro:
         'Avatar endpoints are public, CORS-enabled, and suitable for images in profiles, member lists, and leaderboards. Identify a player by Minecraft UUID (dashed or compact), username, or a Mojang texture hash. Prefer UUIDs; username lookups are slower and rate-limited by Mojang. Offline-mode UUIDs and players without a Mojang texture receive a deterministic default skin.',
       template: '/api/avatars/{identifier}/{view}?size=128&layers=all',
@@ -464,7 +544,7 @@ export const english = {
       showcaseCaption: 'Showcase skin by {player}.',
     },
     security: {
-      heading: 'Integration checklist',
+      heading: 'Security checklist',
       intro: 'Before shipping, verify each property in code and automated tests.',
       items: [
         'Use discovery and a maintained OIDC library.',
@@ -479,234 +559,346 @@ export const english = {
     },
   },
   developer: {
-    accessDenied: {
-      detail:
-        'Your Minecraft identity was verified, but its UUID is not registered for developer access.',
-      heading: 'This account is not on the list.',
-      retry: 'Try another Minecraft account',
-      title: 'Developer access denied',
-    },
-    admin: {
-      addAction: 'Grant access',
-      adminRole: 'Administrator',
-      approveAction: 'Approve',
-      createdLabel: 'Added',
-      developerRole: 'Developer',
-      empty: 'No developer accounts have been registered yet.',
-      heading: 'Access registry',
-      identifierLabel: 'Minecraft name or UUID',
-      identifierPlaceholder: 'Dastcz or 4a11ca60-63b6-451f-82eb-50119d8e5052',
-      intro:
-        'Grant console access by Minecraft UUID. Role changes take effect on the next request.',
-      invalidFormNotice: 'Check the Minecraft UUID and access level, then try again.',
-      lastAdminNotice: 'The final administrator cannot be demoted or removed.',
-      noNote: 'No note was provided.',
-      notFoundNotice: 'That developer account was not found.',
-      ownerBadge: 'Owner',
-      ownerProtectedNotice:
-        'The configured owner account cannot be demoted or removed while it is set in the environment.',
-      rejectAction: 'Reject',
-      removeAction: 'Remove',
-      requestedLabel: 'Requested',
-      revokeAction: 'Remove verification',
-      roleLabel: 'Access level',
-      saveRoleAction: 'Save role',
-      secretUnavailableNotice: 'That application has no client secret to reset.',
-      summary: 'Administration',
-      unverifyAction: 'Remove verification',
-      uuidLabel: 'Minecraft UUID',
-      verificationDeveloperNotice: 'Developer verification updated.',
-      verificationHeading: 'Verification requests',
-      verificationIntro:
-        "Approve, reject, or withdraw a verification. Verification is a trust label only: it never grants access and it does not change an application's redirect URIs or credentials.",
-      verificationApprovedNotice: 'Application verified.',
-      verificationEmpty: 'No applications are waiting for review.',
-      verificationRejectedNotice: 'Verification request rejected.',
-      verificationRequestedNotice: 'Verification requested. An administrator will review it.',
-      verificationRevokedNotice: 'Application verification removed.',
-      verificationUnavailableNotice:
-        'That decision no longer applies. Reload and check the current verification status.',
-      verifyAction: 'Verify',
+    allApps: {
+      count: (total: number): string =>
+        total === 1 ? '1 application' : `${total.toString()} applications`,
+      empty: 'No application matches this search.',
+      firstParty: 'Part of CraftLogin',
+      heading: 'All applications',
+      lead: 'Every registered application, newest first.',
+      searchHint: 'Part of a name, an exact client ID, or an exact owner UUID.',
+      searchLabel: 'Search applications',
     },
     app: {
-      avatarLabel: 'Avatar',
       clientIdLabel: 'Client ID',
-      requestAction: 'Request verification',
-      requestCancel: 'Cancel',
-      requestHeading: 'Request application verification?',
-      requestIntro:
-        'Verification is a manual review by a CraftLogin administrator. It shows a verified label wherever users review your application. It never grants extra access or changes your redirect URIs.',
-      requestNoteHint:
-        'Tell the reviewer what the application does and where it is published. Up to 500 characters.',
-      requestNoteLabel: 'Note for the reviewer (optional)',
-      requestTitle: 'Request verification',
       confidentialHelp: 'For server-side applications that can protect a secret.',
       confidentialLabel: 'Confidential client',
-      createAction: 'Create application',
-      createdHeading: 'Application created.',
-      createdIntro:
-        'Copy the client ID and secret now. The secret is shown once and stored only as a hash.',
-      createdTitle: 'New OAuth application',
-      deleteAction: 'Delete',
-      empty: 'No applications yet. Register one to get a client ID.',
-      formErrorNotice: 'Check the application name and redirect URIs, then try again.',
-      iconCurrentLabel: 'Current icon',
-      iconDeleteAction: 'Remove icon',
-      iconErrors: {
-        invalidImage: 'That PNG could not be read. Export it again and retry.',
-        missingFile: 'Choose a PNG file to upload.',
-        notPng: 'The icon must be a PNG file.',
-        tooLargeBytes: 'The icon file is too large. Keep it under 16 KB.',
-        tooLargeDimensions: 'The icon must be at most 64x64 pixels.',
-      },
-      iconFileLabel: 'PNG file, up to 64x64 pixels',
-      iconHeading: 'Application icon',
-      iconHint:
-        'Use the same 64x64 PNG as your Minecraft server icon. Smaller images are centered at their original size, never stretched, and the background stays transparent.',
-      iconIntro: 'The icon appears next to your application name on the sign-in screen.',
-      iconLinkLabel: 'Icon',
-      iconNone: 'No icon uploaded yet.',
-      iconRemovedNotice: 'Application icon removed.',
-      iconSavedNotice: 'Application icon updated.',
-      iconTitle: 'Application icon',
-      iconUploadAction: 'Upload icon',
-      nameLabel: 'Application name',
+      createdLabel: 'Created',
+      formError: 'This form could not be read. Check every field, then try again.',
+      nameCharactersError:
+        'Use letters, digits, spaces and simple punctuation, with one alphabet in each word. Emoji and other symbols are not allowed.',
+      nameHint: 'Players see this name when they sign in. Up to 100 characters.',
+      nameInvalidError:
+        'Enter a visible name of up to 100 characters, without spaces at the start or end.',
+      nameLabel: 'Name',
       namePlaceholder: 'Example app',
-      newHeading: 'New application',
+      nameReservedError: 'This name is reserved for CraftLogin itself. Choose a different name.',
+      nameWebAddressError: 'Use a name, not a web address.',
+      newSecretLabel: 'Client secret, shown once',
+      noOwner: 'No owner',
       ownerLabel: 'Owner',
       publicHelp: 'For browser, desktop, mobile, or other clients that cannot keep a secret.',
       publicLabel: 'Public client',
-      redirectHelp: 'One exact URI per line. HTTPS is required except on localhost.',
+      redirectHelp: 'One exact address per line, up to 20. HTTPS is required except on localhost.',
       redirectLabel: 'Redirect URIs',
       redirectPlaceholder: 'https://example.com/oauth/callback',
-      redirectsFormError: 'Check the redirect URIs, then try again.',
-      redirectsHeading: 'Redirect URIs',
-      redirectsIntro:
-        'After sign-in, users are sent only to these exact addresses. Changes apply immediately.',
-      redirectsLinkLabel: 'Redirects',
-      redirectsSavedNotice: 'Redirect URIs updated.',
-      redirectsSaveAction: 'Save redirect URIs',
-      redirectsTitle: 'Redirect URIs',
-      skinDisableAction: 'Turn off skin sign-in',
-      skinDisabledNotice: 'Skin sign-in turned off.',
-      skinDisableHeading: 'Turn off skin sign-in?',
-      skinEnableAction: 'Allow skin sign-in',
-      skinEnabledNotice: 'Skin sign-in allowed.',
-      skinEnableHeading: 'Allow skin sign-in?',
-      skinIntro:
-        'Players can sign in to this application by uploading a temporarily marked copy of their skin.',
-      skinLinkLabelDisabled: 'Allow skin sign-in',
-      skinLinkLabelEnabled: 'Skin sign-in: on',
-      skinRisk:
-        'This method cannot warn the player. Anyone who persuades a player to upload a prepared skin can sign in as that player, so allow it only when a stolen sign-in would do little harm.',
-      skinTitle: 'Skin sign-in',
-      verificationResetHint:
-        'Saving removes the verified label until an administrator reviews this application again.',
-      secretLabel: 'Client secret, shown once',
-      secretLinkLabel: 'Reset secret',
-      secretResetHeading: 'Client secret reset.',
-      secretResetIntro: 'Copy the new secret now. It is shown once and stored only as a hash.',
-      secretResetTitle: 'New client secret',
-      copyLabel: 'Copy',
+      redirectsLineError: (lines: readonly number[]): string =>
+        `${lines.length === 1 ? 'Line' : 'Lines'} ${lines.join(', ')}: use a full https:// address without a wildcard, a #fragment, a password or hidden characters. Plain http:// works only for localhost.`,
+      redirectsMissingError: 'Enter at least one redirect URI.',
+      redirectsRepeatedError: 'List each redirect URI only once.',
+      redirectsTooLongError:
+        'These addresses are too long together. Keep the whole list under 8 KB.',
+      redirectsTooManyError: 'Use at most 20 redirect URIs.',
+      reviewLost: {
+        label: 'The verified badge was removed, so ask for a new review.',
+        request: 'The waiting review request was withdrawn, so send it again.',
+      },
+      reviewWarning: {
+        label: 'A change here removes the verified badge until the application is reviewed again.',
+        request: 'A change here withdraws the waiting review request. You can send it again.',
+      },
+      secretLabel: 'Client secret',
+      statusLabel: 'Status',
       typeLabel: 'Client type',
-      unassignedOwner: 'Unassigned',
     },
-    confirm: {
-      appAction: 'Delete application',
-      appBody: 'The client ID and secret stop working immediately. This cannot be undone.',
-      appHeading: 'Delete this application?',
-      appTitle: 'Delete application',
-      cancel: 'Cancel',
-      developerBody: 'The account loses console access immediately. This cannot be undone.',
-      developerHeading: 'Remove this developer?',
-      developerTitle: 'Remove developer',
-      removeAction: 'Remove access',
-      secretAction: 'Reset secret',
-      secretBody:
-        'The current secret stops working immediately. Every application using it must switch to the new one.',
-      secretHeading: 'Reset the client secret?',
-      secretTitle: 'Reset client secret',
+    applications: {
+      empty: 'You have no applications yet. Create one to get a client ID.',
+      heading: 'Applications',
+      lead: 'One application for each website, launcher or bot.',
+      usage: (used: number, limit: number): string =>
+        `You have ${used.toString()} of ${limit.toString()}.`,
     },
-    dashboard: {
-      adminBadge: 'Administrator',
-      applicationsHeading: 'Applications',
-      developerBadge: 'Developer',
-      verificationColumnLabel: 'Verification',
-      verifiedDeveloperBadge: 'Verified developer',
-      docsLink: 'API docs',
-      heading: 'Developer Console',
-      lead: 'Register OAuth clients and manage exact redirect URIs tied to your Minecraft UUID.',
-      logout: 'Sign out',
-      signedInAs: 'Signed in as',
-      uuidLabel: 'Signed in UUID',
-    },
-    sessions: {
-      currentBadge: 'This device',
-      deviceLabel: 'Device',
-      empty: 'Only this session is active.',
-      expiresLabel: 'Expires in',
-      heading: 'Console sessions',
-      differentNetwork: 'Different network',
-      minutesSuffix: 'min',
-      revokedNotice: 'Session signed out.',
-      revokeAction: 'Sign out',
-      signedInLabel: 'Signed in',
-      sameNetwork: 'This network',
-      unknownAgent: 'Unrecognized device',
-    },
-    footer: 'Developer access is restricted to administrator-approved Minecraft UUIDs.',
-    navigation: {
-      ariaLabel: 'Developer navigation',
-      brand: 'CraftLogin',
-      console: 'Developer Console',
-      home: 'Project home',
-    },
-    verification: {
-      badgePending: 'Review pending',
-      badgeVerified: 'Verified',
-      notVerified: 'Not verified',
+    blocked: {
+      detail:
+        'A CraftLogin administrator blocked this Minecraft account from the Developer Console, and its applications no longer sign players in. If you think this is a mistake, write to {contact}.',
+      heading: 'This account is blocked.',
+      title: 'Account blocked',
     },
     cli: {
       adminGranted: 'Administrator access granted to',
       invalidUuid: 'Provide one Minecraft name or canonical UUID.',
       usage: 'Usage: npm run admin:grant -- <minecraft-name-or-uuid>',
     },
+    confirm: {
+      blockDeveloper: {
+        action: 'Block developer',
+        body: [
+          'Their console access ends immediately and their applications stop signing players in.',
+          'You can unblock them later. Their applications then work again, but an administrator role is not restored.',
+        ],
+        heading: 'Block this developer?',
+        ownAccount: 'This is your own account. Only another administrator can let you back in.',
+      },
+      cancel: 'Cancel',
+      deleteApp: {
+        action: 'Delete application',
+        body: 'Players can no longer sign in with it, starting now. This cannot be undone.',
+        heading: 'Delete this application?',
+      },
+      removeVerification: {
+        action: 'Remove verified badge',
+        body: 'Players no longer see it. The application keeps working, and its owner can ask for a new review.',
+        heading: 'Remove the verified badge?',
+      },
+      resetSecret: {
+        action: 'Reset secret',
+        body: 'The current secret stops working immediately. Every server that uses it has to switch to the new one.',
+        heading: 'Reset the client secret?',
+      },
+      skin: {
+        disableAction: 'Turn off skin sign-in',
+        disableBody: 'Players can then sign in to this application only with the other methods.',
+        disableHeading: 'Turn off skin sign-in?',
+        enableAction: 'Allow skin sign-in',
+        enableBody:
+          'Players can sign in to this application by uploading a temporarily marked copy of their skin.',
+        enableHeading: 'Allow skin sign-in?',
+        risk: 'This method cannot warn the player. Anyone who persuades a player to upload a prepared skin can sign in as that player, so allow it only when a stolen sign-in would do little harm.',
+      },
+    },
+    developers: {
+      adminRole: 'Administrator',
+      appCount: (total: number): string =>
+        total === 1 ? '1\u00a0application' : `${total.toString()}\u00a0applications`,
+      appsLabel: 'Applications',
+      blockAction: 'Block developer',
+      blockLead: 'Ends console access and stops their applications from signing players in.',
+      blockedCount: (total: number): string =>
+        total === 1 ? '1 blocked developer' : `${total.toString()} blocked developers`,
+      blockedHeading: 'This developer is blocked',
+      blockedLabel: 'Blocked',
+      blockedOnLabel: 'Blocked on',
+      blockedLead:
+        'They cannot open the console, and their applications do not sign players in. Unblocking restores both.',
+      count: (total: number): string =>
+        total === 1 ? '1 developer' : `${total.toString()} developers`,
+      createdLabel: 'Developer since',
+      developerRole: 'Developer',
+      empty:
+        'No player was found. Check the spelling, or search by UUID if Mojang does not answer.',
+      heading: 'Developers',
+      labelAddAction: 'Mark as verified',
+      labelLead: 'Marks a developer you know and trust. Only administrators see it.',
+      labelRemoveAction: 'Remove the mark',
+      lead: 'Everyone who has opened the console, administrators first.',
+      nameLabel: 'Minecraft name',
+      ownerLead:
+        'This is the configured owner of this CraftLogin. The account cannot be changed here.',
+      ownerRole: 'Owner',
+      roleLabel: 'Role',
+      roleLead:
+        'Administrators manage every application and developer. A change applies to the next request.',
+      roleSaveAction: 'Save role',
+      searchHint: 'An exact Minecraft name or UUID.',
+      searchLabel: 'Search developers',
+      showBlocked: 'Show blocked only',
+      showEveryone: 'Show everyone',
+      unblockAction: 'Unblock developer',
+      unregistered: 'Has not opened the console yet',
+      unregisteredLead:
+        'This player has not opened the console yet. A role saved now applies from the first sign-in.',
+      uuidLabel: 'Minecraft UUID',
+      verifiedBadge: 'Verified developer',
+    },
+    footer: 'Anyone who owns Minecraft: Java Edition can create applications here.',
+    general: {
+      deleteHeading: 'Delete application',
+      deleteLead: 'Players can no longer sign in with it. This cannot be undone.',
+      factsHeading: 'Details',
+      heading: 'General',
+      iconErrors: {
+        invalidImage: 'That PNG could not be read. Export it again and retry.',
+        missingFile: 'Choose a PNG file to upload.',
+        notPng: 'The icon must be a PNG file.',
+        tooLargeBytes: 'The icon file is too large. Keep it under 16 KB.',
+        tooLargeDimensions: 'The icon must be at most 64x64 pixels.',
+        unreadableUpload: 'The upload did not arrive in one piece. Choose the file and try again.',
+      },
+      iconFileLabel: 'PNG file, up to 64x64 pixels',
+      iconHeading: 'Icon',
+      iconHint: 'Your Minecraft server icon fits. Smaller pictures are centered, never stretched.',
+      iconRemoveAction: 'Remove icon',
+      iconUploadAction: 'Upload icon',
+      lead: 'What players see when they sign in to this application.',
+    },
+    navigation: {
+      administration: 'Administration',
+      allApplications: 'All applications',
+      applications: 'Applications',
+      brand: 'CraftLogin',
+      console: 'Developer Console',
+      developers: 'Developers',
+      documentation: 'Documentation',
+      general: 'General',
+      oauth2: 'OAuth2',
+      reviews: 'Review queue',
+      sessionLabel: 'Your session',
+      sessions: 'Sessions',
+      signedInAs: 'Signed in as',
+      signOut: 'Sign out',
+      verification: 'Verification',
+    },
+    newApp: {
+      createAction: 'Create application',
+      createdConfidential:
+        'Copy the client ID and the secret now. The secret is shown once and stored only as a hash.',
+      createdHeading: 'Application created',
+      createdPublic:
+        'Copy the client ID into your application. This client type has no secret to store.',
+      heading: 'New application',
+      lead: 'You can add an icon and ask for a review once it exists.',
+      limitAction: 'Show my applications',
+      openAction: 'Open application',
+      quickstartAction: 'Read the quickstart',
+    },
+    notices: {
+      'app-deleted': 'Application deleted.',
+      'app-not-found': 'That application was not found.',
+      'decision-outdated': 'That no longer applies. This page shows the current state.',
+      'developer-blocked': 'Developer blocked.',
+      'developer-is-blocked':
+        'This developer is blocked. Unblock the account before you change its role.',
+      'developer-unblocked': 'Developer unblocked.',
+      'developer-unverified': 'The verified mark was removed.',
+      'developer-verified': 'Developer marked as verified.',
+      'icon-removed': 'Icon removed.',
+      'icon-saved': 'Icon updated.',
+      'invalid-form': 'That form could not be read. Nothing was changed.',
+      'last-admin': 'The final administrator cannot be demoted or blocked.',
+      'owner-protected': 'The configured owner account cannot be changed here.',
+      'redirects-saved': 'Redirect URIs updated.',
+      'redirects-unchanged': 'These redirect URIs were already saved, so nothing changed.',
+      'role-saved': 'Role saved.',
+      'secret-replaced':
+        'Another reset finished first, so this one changed nothing. If you do not have the new secret, reset it again.',
+      'secret-unavailable': 'This application has no client secret to reset.',
+      'session-not-found': 'That session has already ended.',
+      'session-revoked': 'Session signed out.',
+      'skin-disabled': 'Skin sign-in turned off.',
+      'skin-enabled': 'Skin sign-in allowed.',
+      'verification-approved': 'Application verified.',
+      'verification-rejected': 'Review request rejected.',
+      'verification-requested': 'Review requested.',
+      'verification-revoked': 'Verified badge removed.',
+    },
+    oauth2: {
+      credentialsHeading: 'Client information',
+      heading: 'OAuth2',
+      lead: 'The values your OpenID Connect library needs.',
+      methodsHeading: 'Sign-in methods',
+      methodsLead:
+        'Joining the verification server always works. Skin sign-in is a weaker method you can add.',
+      redirectsLabel: 'Allowed addresses',
+      redirectsLead: 'After sign-in, players are sent only to these exact addresses.',
+      redirectsSaveAction: 'Save redirect URIs',
+      secretHidden: 'Hidden. It was shown once.',
+      secretNone: 'None. Public clients cannot keep one.',
+      secretResetAction: 'Reset secret',
+      skin: {
+        disableAction: 'Turn off',
+        enableAction: 'Allow skin sign-in',
+        off: 'Skin sign-in is off.',
+        on: 'Skin sign-in is allowed.',
+      },
+    },
+    review: {
+      approveAction: 'Approve',
+      decisionHeading: 'Review',
+      decisionLead:
+        'Check who owns the application and where it sends players. The verified badge informs players and grants no access.',
+      heading: 'Verification',
+      lead: 'A CraftLogin administrator reviews applications by hand.',
+      noNote: 'No note was provided.',
+      noteError: 'Use at most 500 visible characters.',
+      noteFactLabel: 'Note',
+      noteHint: 'What the application does and where it is published. Up to 500 characters.',
+      noteLabel: 'Note for the reviewer (optional)',
+      rejectAction: 'Reject',
+      removeAction: 'Remove verified badge',
+      requestAction: 'Request verification',
+      requestedOn: 'Requested on',
+      requestHeading: 'Request a review',
+      status: {
+        none: 'Players are told that CraftLogin has not verified this application.',
+        requested: 'It waits for an administrator. The result appears here.',
+        verified:
+          'Players see the verified badge. Changing the redirect URIs or the icon removes it.',
+      },
+      verifyAction: 'Verify application',
+    },
+    reviews: {
+      empty: 'No application is waiting for a review.',
+      heading: 'Review queue',
+      lead: 'Applications that ask for the verified badge, longest wait first.',
+      partOf: (shown: number, total: number): string =>
+        `The first ${shown.toString()} of ${total.toString()} are shown. The rest follow once these are decided.`,
+    },
+    search: {
+      action: 'Search',
+      clearAction: 'Clear',
+      nextPage: 'Next',
+      pagePosition: (page: number, pageCount: number): string =>
+        `Page ${page.toString()} of ${pageCount.toString()}`,
+      pagesLabel: 'Pages',
+      previousPage: 'Previous',
+    },
+    secretReset: {
+      doneAction: 'Back to OAuth2',
+      heading: 'Client secret reset',
+      lead: 'Copy the new secret now. It is shown once and stored only as a hash.',
+    },
+    sessions: {
+      currentBadge: 'This device',
+      deviceName: (browser: string, system: string): string => `${browser} on ${system}`,
+      differentNetwork: 'Different network',
+      expiresIn: (minutes: number): string => `ends in ${minutes.toString()} min`,
+      heading: 'Sessions',
+      lead: 'Browsers that are signed in to the Developer Console with your account.',
+      revokeAction: 'Sign out',
+      sameNetwork: 'This network',
+      signedIn: 'signed in',
+      unknownAgent: 'Unrecognized device',
+    },
+    signInFailed: {
+      heading: 'You are not signed in to the console.',
+      lead: 'The sign-in was cancelled or did not finish.',
+      retryAction: 'Sign in again',
+      title: 'Console sign-in',
+    },
+    signedOut: {
+      fullSignOutAction: 'Sign out of CraftLogin',
+      heading: 'You signed out of the console.',
+      lead: 'Your CraftLogin session in this browser is still active, so the console opens again without a new check. On a shared computer, sign out of CraftLogin too.',
+      title: 'Signed out of the console',
+    },
+    verification: {
+      badgePending: 'Review pending',
+      badgeVerified: 'Verified',
+      notVerified: 'Not verified',
+    },
   },
   landing: {
     aiPrompt: {
-      copied: 'Copied',
       copy: 'Copy prompt',
-      heading: 'Let your agent do it',
+      heading: 'Or let your coding agent do it',
       prompt:
         'Implement "Sign in with CraftLogin" in this project.\n\nFirst inspect the existing framework, routing, authentication, session, environment, and test conventions. Then read https://craftlogin.com/llms-full.txt and treat it as the integration contract.\n\nAsk me only for the client ID, whether the client is public or confidential, and the exact redirect and post-logout URIs if they are not already configured. Never ask me to paste a client secret; use the server-side CRAFTLOGIN_CLIENT_SECRET environment variable when a confidential client requires one.\n\nUse a maintained OpenID Connect library and discovery from https://craftlogin.com/.well-known/openid-configuration. Implement the login action, callback, stable account mapping by sub (the Minecraft UUID), local session, logout, configuration validation, accessible UI, documentation, and tests while preserving the project\'s existing architecture. Do not implement OAuth or token validation manually.\n\nBefore editing, summarize the plan. After editing, run the project\'s formatter, type checker, linter, and tests, then report changed files, required environment variables, the exact URI to register in CraftLogin, and any remaining manual steps. Do not claim completion while checks fail.',
-      text: 'Paste a ready-made prompt into Claude Code, Codex, Cursor, or Copilot and let it wire up the standard flow for you.',
-    },
-    claims: {
-      heading: 'What your app receives',
-      rows: [
-        {
-          claim: 'sub',
-          detail: 'Their Minecraft UUID. It stays the same even if they rename.',
-          scope: 'openid',
-        },
-        {
-          claim: 'preferred_username',
-          detail: 'The name they play under right now.',
-          scope: 'profile',
-        },
-        {
-          claim: 'picture',
-          detail: 'A live render of their skin, ready to show on your site.',
-          scope: 'profile',
-        },
-      ],
-      scopeLabel: 'Scope',
-      text: 'Three simple facts on every login. The UUID never changes, so roles and purchases stay attached to the right player.',
-      verifiedLabel: 'Verified Minecraft account',
+      show: 'Show the full prompt',
+      text: 'Paste this prompt into Claude Code, Codex, Cursor, or Copilot.',
     },
     avatars: {
       heading: 'Free avatars included',
-      text: "Every login can also show the player's face, rendered live from their actual current skin. Use them in comments, member lists, or leaderboards. No keys, no extra calls, ready to hotlink.",
+      text: 'Faces, busts and full bodies of any Java player, from their current skin. No key and no login needed.',
       back: 'Back',
       body: 'Body',
       bust: 'Bust',
@@ -719,83 +911,71 @@ export const english = {
       lookupEmpty: 'No avatar could be rendered for that name.',
       lookupLabel: 'Try any player name or UUID',
     },
+    claims: {
+      heading: 'What your app receives',
+      picture: 'Their face, from their current skin.',
+      preferredUsername: 'Their current name.',
+      sub: 'Their Minecraft UUID. It stays the same when they change their name.',
+      text: 'Three facts about the player. Names can change, so tie roles and purchases to the UUID.',
+    },
     demo: {
       addressLabel: 'Server Address',
+      appName: 'Your site',
       gameTitle: 'Direct Connection',
       joinButton: 'Join Server',
-      microsoftBar: 'craftlogin.com',
-      microsoftButton: 'Sign in with Microsoft',
-      microsoftHint: 'No Microsoft data is stored.',
-      microsoftLabel: 'Confirm Java Edition ownership',
+      kickTitle: 'Connection Lost',
       signedIn: 'Signed in',
       signInButton: 'Sign in with Minecraft',
       siteAddress: 'your-site.com',
-      skinBar: 'minecraft.net',
-      skinHint: 'CraftLogin spots the hidden mark.',
-      skinLabel: 'Marked skin',
-      skinUpload: 'Upload skin',
+      siteHeading: 'Log in',
+      siteText: 'to post, vote and shop',
     },
     flow: {
-      heading: 'From click to known player in seconds',
-      prove: {
-        detail:
-          'They join a one-time server address, verify with their skin, or sign in with Microsoft. It takes seconds and works once.',
-        title: 'They prove it in Minecraft',
+      heading: 'How a player logs in',
+      button: {
+        detail: 'One login button on your site. No passwords to look after.',
+        title: 'You add a button',
       },
-      receive: {
+      join: {
         detail:
-          'Your site gets back their Minecraft UUID and current username. Now you reliably know who they are.',
-        title: 'You know exactly who they are',
+          'The player joins a one-time address. The server kicks them with a code to type into the browser. Signing in with Microsoft works too.',
+        title: 'They join and get kicked',
       },
-      send: {
-        detail:
-          'Add a login button that sends the player to CraftLogin. No passwords or forms on your side.',
-        title: 'You send the player our way',
+      result: {
+        detail: 'Your site gets their Minecraft UUID and current name.',
+        title: 'You know who it is',
       },
     },
     getStarted: {
-      console: {
-        action: 'Open the Console',
-        detail: 'Create a client in the Developer Console and get your client ID.',
-        title: 'Create a client',
-      },
-      docs: {
-        action: 'Read the docs',
-        detail: 'Every endpoint and claim, with copy-paste examples for each step.',
-        title: 'Follow the guide',
-      },
+      consoleAction: 'Open the Console',
+      docsAction: 'Read the docs',
       heading: 'Get started',
-      intro: 'Create a client, follow the guide, or hand the whole wiring to your coding agent.',
-    },
-    useCases: {
-      heading: 'Made for community sites',
-      roles: {
-        detail:
-          'Give members forum or game roles tied to a real Minecraft account, not a nickname anyone can claim.',
-        tags: ['Builder', 'Event team'],
-        title: 'Hand out roles',
-      },
-      vip: {
-        delivered: 'Delivered to {player}',
-        detail:
-          'Deliver ranks and perks to the right player automatically after checkout. No manual whitelisting.',
-        product: 'VIP rank, 30 days',
-        title: 'Sell VIP',
-      },
-      comments: {
-        detail:
-          'Let players comment and build a profile with their name and face, without yet another password.',
-        message: 'See you at the build contest tonight!',
-        time: '2 min ago',
-        title: 'Comments and profiles',
-      },
+      intro: 'Open to everyone and free. No approval needed.',
+      steps: [
+        {
+          detail:
+            'Open the Developer Console with your own account. Your players will get the same sign-in.',
+          title: 'Sign in with Minecraft',
+        },
+        {
+          detail: 'Enter a name and the address players return to. You get a client ID right away.',
+          title: 'Create an application',
+        },
+        {
+          detail: 'Use any OpenID Connect library. The docs have the settings ready to copy.',
+          title: 'Follow the guide',
+        },
+      ],
     },
     hero: {
       consoleAction: 'Set up login',
-      documentationAction: 'Read the API docs',
+      documentationAction: 'Read the docs',
       githubAction: 'View source',
-      heading: 'Let your players log in with Minecraft',
-      lead: 'No one wants to register for another server forum. Let your players log in with the game they already have open. CraftLogin handles the rest through standard OAuth 2.0: open source, secure, and free.',
+      // The no-break space keeps "log in" on one line.
+      heading: 'Let your players log\u00a0in with Minecraft',
+      lead: 'No new account and no password. Players prove who they are by joining a server in Minecraft. Free and open source.',
+      requirement:
+        'Works for every player who owns Minecraft: Java Edition. Bedrock-only and cracked accounts cannot sign in.',
     },
     navigation: {
       account: 'Account',
@@ -805,8 +985,30 @@ export const english = {
       documentation: 'Docs',
       github: 'GitHub',
     },
+    proof: {
+      heading: 'Anyone can type a name. Only its owner can prove it.',
+      message: "It's me! Can I get my VIP rank back?",
+      nickname: { heading: 'With a nickname field', status: 'Could be anyone' },
+      useCases: [
+        {
+          detail:
+            'Tie forum roles to the account, not to a nickname. A name change does not break them.',
+          title: 'Roles and ranks',
+        },
+        {
+          detail:
+            'Your shop knows which account paid, so your rank plugin can deliver to the right player.',
+          title: 'Shops',
+        },
+        {
+          detail: "Show the player's own name and face, without another password.",
+          title: 'Comments and profiles',
+        },
+      ],
+      verified: { heading: 'With CraftLogin', status: 'Verified player' },
+    },
     security: {
-      heading: 'Safe by design',
+      heading: 'Security and privacy',
       neverStored: {
         heading: 'CraftLogin never stores',
         items: ['Passwords', 'Email addresses', 'Microsoft or Xbox tokens', 'Servers you play on'],
@@ -814,13 +1016,18 @@ export const english = {
       privacyAction: 'Read the privacy policy',
       stored: {
         heading: 'CraftLogin stores',
-        items: ['Minecraft UUID', 'Current username', 'First and last sign-in time'],
+        items: [
+          'Minecraft UUID and current name',
+          'First and last sign-in time',
+          'Applications you connected',
+        ],
       },
-      text: 'Players never type a password on our pages. Sign-in codes work once and expire within minutes, return addresses must match exactly, and CraftLogin is open source, so anyone can check our work.',
+      text: 'Mojang confirms the account when a player joins. Nobody types a password on our pages, and codes work once and expire within minutes. CraftLogin is open source, so anyone can check.',
     },
   },
   legal: {
-    lastUpdated: 'Last updated: September 27, 2026',
+    accountLinkLabel: 'account page',
+    lastUpdated: 'Last updated: 25 December 2026',
     privacy: {
       description:
         'What CraftLogin stores, what it never stores, and how to have your data removed.',
@@ -830,17 +1037,18 @@ export const english = {
         {
           heading: 'Who operates CraftLogin',
           paragraphs: [
-            'CraftLogin is an independent, open-source OpenID Connect provider for Minecraft: Java Edition identities. The data controller is Daniel Šebesta, reachable at contact@craftlogin.com. CraftLogin is not affiliated with, approved by, or associated with Mojang or Microsoft.',
+            'CraftLogin is an independent, open-source OpenID Connect provider for Minecraft: Java Edition identities. The data controller is Daniel Šebesta, reachable at {contact}. CraftLogin is not affiliated with, approved by, or associated with Mojang or Microsoft.',
           ],
         },
         {
           heading: 'Data CraftLogin stores',
           items: [
             'Your Minecraft UUID, your current Minecraft username, and the time of your first and last verification.',
-            'If you use the Developer Console: your allowlisted Minecraft UUID, your role, and the OAuth clients you create.',
-            'For every registered application: its client ID, display name, exact redirect URIs, owner, and manual verification labels.',
+            'If you sign in to the Developer Console: a developer record, created at your first sign-in there. It holds your Minecraft UUID, your role, the time it was created, and whether an administrator verified or blocked you. An administrator can also create it, to give an account a role or to block it. The applications you create are stored too.',
+            'For every registered application: its client ID, display name, exact redirect URIs, owner, and whether it has the verified badge.',
+            'For every application you connect: its client ID, your Minecraft UUID, the permissions you allowed, and an expiry time about 30 days later.',
             'Refresh tokens only as one-way hashes, together with the client ID, your Minecraft UUID, and an expiry time.',
-            'Temporary verification records in Redis, which expire after about five minutes.',
+            'Temporary sign-in records in Redis. The sign-in request expires after about ten minutes and the verification code after about five.',
             'With each session, a keyed fingerprint of your network derived from your IP address plus your user agent. The fingerprint cannot be reversed back to the address and serves only as a session anomaly signal.',
           ],
           paragraphs: [
@@ -858,16 +1066,16 @@ export const english = {
         {
           heading: 'Legal basis',
           paragraphs: [
-            'CraftLogin processes your Minecraft identity to provide the sign-in service you request and to pass it to applications you approve on the consent screen (performance of a service, GDPR Article 6(1)(b)). Network fingerprints, rate limits, and audit logs exist to protect the service and its users (legitimate interest, Article 6(1)(f)). CraftLogin makes no automated decisions with legal or similarly significant effects and does not profile you.',
+            'CraftLogin processes your Minecraft identity to provide the sign-in service you request and to pass it to applications you approve on the consent screen (performance of a service, GDPR Article 6(1)(b)). Network fingerprints, rate limits, blocks, and audit logs exist to protect the service and its users (legitimate interest, Article 6(1)(f)). CraftLogin makes no automated decisions with legal or similarly significant effects and does not profile you.',
           ],
         },
         {
           heading: 'Cookies and sessions',
           items: [
             '__Host-craftlogin_session keeps you signed in between application sign-ins. It has a sliding expiry of about twelve hours and ends no later than seven days.',
-            '__Secure-craftlogin_interaction and __Secure-craftlogin_resume carry an in-progress sign-in between verification steps and are cleared when it finishes.',
-            '__Secure-craftlogin_ms_* is a five-minute transaction cookie for the Microsoft verification path.',
-            '__Secure-craftlogin_console_oauth carries the developer console sign-in transaction for a few minutes.',
+            '__Secure-craftlogin_interaction and __Secure-craftlogin_resume carry an in-progress sign-in between verification steps and expire after ten minutes at the latest.',
+            '__Secure-craftlogin_ms_* is a ten-minute transaction cookie for the Microsoft verification path.',
+            '__Secure-craftlogin_console_oauth and __Secure-craftlogin_account_oauth carry a sign-in to the developer console or to your account page for a few minutes.',
             '__Host-craftlogin_developer_session is the developer console session, with the same twelve-hour sliding and seven-day absolute expiry.',
           ],
           paragraphs: [
@@ -878,7 +1086,7 @@ export const english = {
         {
           heading: 'Who receives your data',
           paragraphs: [
-            'Applications you approve on the consent screen receive your Minecraft UUID, current username, and avatar URL. Disconnecting an application on the account page stops future sharing and revokes its saved sessions.',
+            'Applications you approve on the consent screen receive your Minecraft UUID, current username, and avatar URL. Disconnecting an application on the {accountLink} stops future sharing and revokes its saved sessions.',
             'Requests pass through Cloudflare, which provides the TLS edge and abuse protection and may process traffic in its global network, including the United States under the EU-US Data Privacy Framework. The service itself runs on infrastructure operated by its hosting provider.',
             'CraftLogin sells or shares data with no one else.',
           ],
@@ -887,19 +1095,21 @@ export const english = {
           heading: 'Logs and security signals',
           paragraphs: [
             'The service writes structured operational logs without verification codes, tokens, secrets, or cookie values. Instead of your IP address, logs and session records carry a keyed fingerprint of your network together with your user agent; a network change alone never invalidates a session.',
+            'Entries about your account or your applications also name your Minecraft UUID, and entries about applications name their client ID. They stay in the logs after you delete your account.',
           ],
         },
         {
           heading: 'Retention',
           paragraphs: [
-            'Verification records disappear automatically after about five minutes. Refresh tokens stop working when they expire, when you sign out, or when the application you signed in to revokes them.',
-            'Your account record is kept while you use CraftLogin. You can delete it yourself on the account page, or ask for it to be deleted at any time by writing to contact@craftlogin.com.',
+            'Sign-in records disappear automatically after about ten minutes. The record of a connected application is deleted when it expires. Disconnecting the application ends its access at once, and until that expiry the record only keeps the access from coming back. Refresh tokens stop working when they expire, when you disconnect the application, or when the application itself revokes them. Signing out of CraftLogin does not end them.',
+            'Your account record is kept while you use CraftLogin. You can delete it yourself on the {accountLink}, or ask for it to be deleted at any time by writing to {contact}. Deleting it also deletes your developer record and the applications you created. Verified ones keep running without an owner.',
+            'If an administrator blocked you, your developer record with your Minecraft UUID and the time of the block stays after you delete your account, and so do the applications you created. Without that record, deleting the account would lift the block.',
           ],
         },
         {
           heading: 'Your rights',
           paragraphs: [
-            'You can request access to, correction of, deletion of, or a portable copy of the personal data CraftLogin holds about you, and you can restrict or object to its processing. Write to contact@craftlogin.com and include your Minecraft username or UUID. The account page already lists the applications connected to your identity, lets you disconnect them, and can delete the whole account record.',
+            'You can request access to, correction of, deletion of, or a portable copy of the personal data CraftLogin holds about you, and you can restrict or object to its processing. Write to {contact} and include your Minecraft username or UUID. The {accountLink} already lists the applications connected to your identity, lets you disconnect them, and can delete the whole account record.',
             'If you signed in with Microsoft, the permission you granted lives in your Microsoft account. CraftLogin stores no Microsoft tokens and cannot revoke it for you; you can withdraw it at any time in your Microsoft account privacy settings under Apps and services that can access your data.',
             'If you believe the processing breaks the law, you can lodge a complaint with the Office for Personal Data Protection (Úřad pro ochranu osobních údajů, uoou.cz) or another EU supervisory authority.',
           ],
@@ -952,7 +1162,7 @@ export const english = {
         {
           heading: 'Suspension',
           paragraphs: [
-            'We may suspend or revoke developer access or client credentials that violate these terms or put the service or its users at risk.',
+            'An administrator may block a developer account or remove an application that violates these terms or puts the service or its users at risk. A blocked developer cannot use the Developer Console, and their applications stop signing players in.',
           ],
         },
         {
@@ -973,160 +1183,182 @@ export const english = {
         },
         {
           heading: 'Contact',
-          paragraphs: ['Questions about these terms: contact@craftlogin.com.'],
+          paragraphs: ['Questions about these terms: {contact}.'],
         },
       ],
       title: 'Terms of service',
     },
   },
   interaction: {
-    allowsHeading: 'This app will receive:',
-    disallowedHeading: 'This app will never receive:',
-    disallowed: [
-      'Your Microsoft or Minecraft password',
-      'Your email address or billing details',
-      'What servers you play on or multiplayer activity',
-    ],
+    activeSince: 'Active since {date}',
     brand: 'CraftLogin',
     cancelButton: 'Cancel',
     changeAccount: 'Use a different account',
     confirmation: {
-      codeHint: 'Enter the code shown in the Minecraft disconnect message to finish signing in.',
-      codeLabel: 'Confirmation code',
-      codeMismatch:
-        'That code did not match. Check the Minecraft disconnect message and try again.',
+      attemptsExhausted: 'Too many wrong codes. Verify your account again.',
+      codeHint: 'Look for it in the disconnect message.',
+      codeLabel: 'Code from Minecraft',
+      codeMismatch: 'That code did not match. Try again.',
       continueButton: 'Continue',
+      expired: 'Your verification is no longer valid. Verify your account again.',
       heading: 'Is this you?',
-      lead: 'This Minecraft account is verified. Continue only if it belongs to you.',
       notYou: 'Not you? Verify again',
     },
     continueButton: 'Allow',
-    copied: 'Copied',
-    copyAddress: 'Copy address',
+    documentTitles: {
+      confirm: 'Is this you?',
+      consent: 'Allow access',
+      login: 'Verify your account',
+    },
     footer: 'CraftLogin verifies only the Minecraft UUID and username.',
     forwardAction: 'Continue',
     forwardHeading: 'Continuing…',
-    forwardHint: 'If you are not redirected automatically, continue manually.',
+    forwardHint: 'If nothing happens, use the button.',
     forwardTitle: 'Continuing',
-    expiredHeading: 'This sign-in request expired',
+    expiredHeading: 'This sign-in request is no longer active.',
+    expiredLead: 'Go back to the app and start again.',
     goBack: 'Go back',
     heading: 'Sign in to',
-    scopeIdentity:
-      'Your Minecraft identity: UUID, username, skin, cape, and avatar (all public data)',
-    scopeOffline: 'Stay signed in between visits',
     interactionRequired: 'Minecraft account verification is required',
-    lead: 'Confirm your Minecraft account below to continue.',
-    manageAccount: 'Manage connected apps',
     methodHeading: 'Choose how to verify',
     methods: {
       microsoft: {
-        detail: 'Confirm Java Edition ownership without opening the game.',
+        detail: 'No need to open the game.',
         label: 'Sign in with Microsoft',
       },
       online: {
-        detail: 'Connect to a temporary address in Minecraft Java Edition.',
+        detail: 'Connect to a temporary address.',
         label: 'Join a Minecraft server',
       },
       skin: {
-        detail: 'Publish a one-time marked skin, then change it back.',
+        detail: 'Wear a marked copy for a moment.',
         label: 'Change your skin',
       },
     },
-    signedInAs: 'Signed in as',
-    consentLead: 'Review what this application is requesting.',
-    noJavaScript:
-      'Automatic status checks need JavaScript. You can still verify, then reload this page to confirm your account.',
-    ownerBy: 'by',
-    ownerLabel: 'Application publisher',
-    redirectDestinationLabel: 'You will return to',
-    securityNote:
-      'Verify by joining the Minecraft server, signing in with Microsoft, or changing your skin once where the application allows it. CraftLogin never receives your Microsoft password and stores no Microsoft tokens.',
-    status: {
-      expired: 'This code expired. Reload this page for a new one.',
-      networkError: 'The status check was interrupted. Retrying shortly.',
-      pending: 'Waiting for your Minecraft connection.',
-      stopped: 'Automatic checks stopped. Reload this page after connecting.',
-      verified: 'Minecraft account verified.',
-    },
-    steps: [
-      'In Minecraft: Java Edition, choose Multiplayer, then Direct Connection.',
-      'Paste the server address below and press Join Server.',
-      'The server disconnects you with a confirmation code; enter it here to finish.',
-    ],
-    stepsHeading: 'How to connect',
-    title: 'Verify with Minecraft',
-    verifiedAppBadge: 'Verified by CraftLogin',
     microsoft: {
       expiredHeading: 'This sign-in attempt expired',
-      expiredTitle: 'Sign-in attempt expired',
-      heading: 'Sign in with Microsoft',
-      hint: 'Confirm Java Edition ownership with one sign-in. CraftLogin stores no Microsoft-side tokens or account data.',
+      expiredLead: 'It took too long or was already used. Go back to the app and start again.',
+      expiredMethodLead: 'It took too long or was already used. Choose a method to start again.',
+      hint: 'Microsoft confirms that you own Minecraft: Java Edition. CraftLogin stores no Microsoft data.',
       otherMethodButton: 'Use another method',
-      ownershipHeading: 'Java Edition ownership not found',
-      ownershipLead:
-        'This Microsoft account did not provide a qualifying Minecraft Java Edition entitlement.',
-      ownershipTitle: 'Java Edition required',
-      privacyNote:
-        'Microsoft, Xbox Live, XSTS, and Minecraft access tokens were used only for this verification request and were not stored.',
-      homeButton: 'Back to CraftLogin start',
+      ownershipHeading: 'Java Edition not found',
+      ownershipLead: 'We could not find Minecraft: Java Edition on this Microsoft account.',
+      privacyNote: 'CraftLogin kept nothing from this Microsoft sign-in.',
       rejectedHeading: 'Microsoft sign-in could not continue',
-      rejectedTitle: 'Microsoft sign-in failed',
-      retryButton: 'Try Microsoft sign-in again',
-      startButton: 'Sign in with Microsoft',
+      rejectedLead: 'Try again, or choose another method.',
+      retryButton: 'Try again',
+      startButton: 'Continue to Microsoft',
       unavailableHeading: 'Microsoft verification is unavailable right now',
-      unavailableTitle: 'Verification unavailable',
+      unavailableLead: 'Try again in a moment, or choose another method.',
     },
-    skin: {
-      accountLabel: 'Minecraft Java username',
-      accountPlaceholder: 'Player',
-      changeSkinButton: 'Open Minecraft skin settings',
-      changeSkinUrl: 'https://www.minecraft.net/en-us/msaprofile/mygames/editskin',
-      downloadButton: 'Download verification skin',
-      formatLegacy: 'legacy 64×32',
-      formatModern: 'modern 64×64',
-      formatLabel: 'Skin format',
-      heading: 'Verify by changing your skin',
-      lookupFound: 'Account found. Checking its current skin…',
-      lookupNotFound: 'No Minecraft account was found with that username.',
-      lookupSkin: 'Account found. A current skin is available.',
-      lookupUnavailable: 'Minecraft lookup is temporarily unavailable. Try again shortly.',
-      modelClassic: 'classic / wide arms',
-      modelSlim: 'slim arms',
-      modelLabel: 'Arm model',
-      originalDownloadButton: 'Download current skin backup',
-      startButton: 'Create verification skin',
-      startHint:
-        'CraftLogin adds a tiny hidden mark to a copy of your skin so we can tell the account is really yours. Your character still looks exactly the same, and you can change it right back.',
-      statusPending: 'Waiting for the marked skin to appear on your Minecraft profile.',
+    neverReceives: [
+      'Your Microsoft or Minecraft password',
+      'Your email address or billing details',
+      'Which servers you play on',
+    ],
+    neverReceivesHeading: 'What it never receives',
+    noJavaScript:
+      'This page cannot check on its own without JavaScript. After you finish, use Check again.',
+    notVerified: 'Not verified by CraftLogin. Continue only if you trust this app.',
+    online: {
+      addressLifetime: 'Each address works for 5 minutes.',
+      copyAddress: 'Copy address',
       steps: [
-        'Download the marked PNG below.',
-        'Upload it as your skin in the Minecraft Launcher or on Minecraft.net. Keep the shown arm model.',
-        'Wait here while CraftLogin checks the signed Minecraft profile.',
+        'In Minecraft: Java Edition, open Multiplayer, then Direct Connection.',
+        'Paste the address and join. The server disconnects you with a code.',
+        'Come back here and enter that code.',
       ],
-      usernameLabel: 'Minecraft username',
     },
+    ownerBy: 'by',
+    receivesDisclosure: 'What this app will receive',
+    receivesHeading: '{app} will receive',
+    receivesHeadingUnnamed: 'This app will receive',
+    redirectDestinationLabel: 'You will return to',
+    scopeIdentity: 'Minecraft username, UUID and skin',
+    scopeOffline: 'Access while you are away',
+    scopeUuid: 'Minecraft UUID',
+    signedInAs: 'Signed in as',
+    skin: {
+      accountLabel: 'Your Minecraft username',
+      backupButton: 'Download current skin',
+      backupStep: 'Save your current skin, so you can put it back.',
+      challengeFor: 'For {username}. The marked copy looks the same as your skin.',
+      changeSkinUrl: 'https://www.minecraft.net/en-us/msaprofile/mygames/editskin',
+      differentUsername: 'Use a different username',
+      downloadButton: 'Download marked skin',
+      downloadStep: 'Download the marked skin.',
+      errors: {
+        invalid: 'Enter a Minecraft username. It has 3 to 16 letters, numbers or underscores.',
+        limited: 'Too many attempts from your network. Try again later or use another method.',
+        notFound: 'No Minecraft: Java Edition account has that username.',
+        unavailable: 'Minecraft did not answer. Try again in a moment.',
+      },
+      lookupFound: 'Account found.',
+      lookupNotFound: 'No Minecraft: Java Edition account has that username.',
+      lookupUnavailable: 'The username could not be checked right now. You can still continue.',
+      modelClassic: 'Classic',
+      modelSlim: 'Slim',
+      restartButton: 'Try again',
+      startButton: 'Create marked skin',
+      startHint:
+        'CraftLogin changes a few pixels in a copy of your skin. Wear the copy for a moment to prove the account is yours, then change back.',
+      status: {
+        expired: 'This attempt ran out of time.',
+        pending: 'Waiting for the marked skin on your profile.',
+      },
+      uploadButton: 'Open skin settings',
+      uploadStep: 'Upload it as your skin and choose the {model} model.',
+      waitStep: 'Keep this page open. The change can take a minute.',
+    },
+    status: {
+      checkAgain: 'Check again',
+      expired: 'This address has expired.',
+      network: 'The connection was interrupted. Trying again.',
+      newAddress: 'Get a new address',
+      pending: 'Waiting for you to join.',
+      processing: 'Checking your account.',
+      stopped: 'Automatic checks have stopped.',
+      verified: 'Verified. One moment.',
+    },
+    verified: 'Verified by CraftLogin',
   },
   logout: {
-    body: 'You will be signed out of this browser session.',
+    accountLinkLabel: 'account page',
+    body: 'This ends your CraftLogin session in this browser.',
     confirm: 'Sign out',
+    consequences: {
+      offline:
+        'Applications that you allowed to stay connected keep working. You can disconnect them on your {account}.',
+      session: 'Applications you signed in to during this session are disconnected too.',
+    },
     decline: 'Stay signed in',
+    declined: {
+      accountAction: 'Your account',
+      body: 'This browser keeps your CraftLogin session.',
+      heading: 'You are still signed in.',
+      title: 'Still signed in',
+    },
     heading: 'Sign out of CraftLogin?',
     title: 'Sign out',
   },
   logoutSuccess: {
-    body: 'You can close this page or return to the application.',
+    body: 'An application can keep its own sign-in until you sign out there as well.',
+    consoleLinkLabel: 'Developer Console',
+    consoleNote: 'The {console} has its own session. Sign out there too.',
     heading: 'You are signed out.',
-    returnAction: 'Return to CraftLogin',
     title: 'Signed out',
   },
   minecraft: {
     motd: 'CraftLogin verification',
     motdDetail: 'Join with the code shown in your browser',
     success: 'Verification complete.\nYou can return to your browser.',
+    // The instruction stays first and the name, which anyone can choose, comes after it.
     successWithCode: (application: string | undefined, code: string, signInHost: string): string =>
-      application === undefined
-        ? `Enter code ${code} on ${signInHost} to finish.\nNever share this code or enter it on any other site. If someone sent you to this server, they may be stealing your sign-in.`
-        : `Signing in to ${application}.\nEnter code ${code} on ${signInHost} to finish.\nNever share this code or enter it on any other site. If someone sent you to this server, they may be stealing your sign-in.`,
+      [
+        `Enter code ${code} on ${signInHost} to finish.`,
+        ...(application === undefined ? [] : [`Signing in to "${application}".`]),
+        'Never share this code or enter it on any other site. If someone sent you to this server, they may be stealing your sign-in.',
+      ].join('\n'),
     unavailable:
       'This verification code is invalid or has expired.\nReturn to your browser and try again.',
     temporaryFailure:
@@ -1144,5 +1376,10 @@ export const english = {
     listHover: ['Sign in with Minecraft', 'No passwords, no emails'],
     unsupportedVersion:
       'This Minecraft version is not supported yet.\nPlease connect with version 26.1 or older to verify, then you can switch back.',
+  },
+  share: {
+    // Drawn into the preview card. Run "npm run assets:generate" after changing it.
+    headline: ['Let your players', 'log in with Minecraft'],
+    imageAlt: 'CraftLogin. Let your players log in with Minecraft.',
   },
 };

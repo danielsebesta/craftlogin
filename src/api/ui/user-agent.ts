@@ -25,5 +25,5 @@ export function describeUserAgent(userAgent: string): string {
   }
   const osVersion = parsed.os.versionName ?? parsed.os.version ?? '';
   const os = osVersion.length === 0 ? osName : `${osName} ${osVersion}`;
-  return `${browser} · ${os}`;
+  return english.developer.sessions.deviceName(browser, os);
 }

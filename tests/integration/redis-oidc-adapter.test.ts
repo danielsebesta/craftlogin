@@ -110,6 +110,35 @@ describe('RedisOidcAdapter consumption', (): void => {
     await expect(interactions.find(id)).resolves.toBeUndefined();
   });
 
+  it('bounds a session only while it has no account', async (): Promise<void> => {
+    const sessions = new RedisOidcAdapter('Session', redis, keyPrefix);
+    const payload = { state: { state: 's'.repeat(13_000) }, uid: randomUUID() };
+    const id = randomUUID();
+
+    await expect(sessions.upsert(id, payload, 60)).rejects.toThrow();
+    await expect(sessions.find(id)).resolves.toBeUndefined();
+
+    // A signed-in session grows with the applications the player uses.
+    await sessions.upsert(id, { ...payload, accountId: randomUUID() }, 60);
+    await expect(sessions.find(id)).resolves.toMatchObject({ uid: payload.uid });
+  });
+
+  it('notes for minutes that a deletion ended a session, without naming anyone', async (): Promise<void> => {
+    const sessions = new RedisOidcAdapter('Session', redis, keyPrefix);
+    const id = randomUUID();
+    const key = `${keyPrefix}:index:session-deleted:${createHash('sha256').update(id).digest('hex')}`;
+    await expect(sessions.endedByAccountDeletion(id)).resolves.toBe(false);
+
+    await sessions.rememberDeletedAccount(id);
+
+    await expect(sessions.endedByAccountDeletion(id)).resolves.toBe(true);
+    await expect(sessions.endedByAccountDeletion(randomUUID())).resolves.toBe(false);
+    await expect(redis.get(key)).resolves.toBe('1');
+    const lifetime = await redis.ttl(key);
+    expect(lifetime).toBeGreaterThan(0);
+    expect(lifetime).toBeLessThanOrEqual(5 * 60);
+  });
+
   it('drops expired tokens from a grant that stays in use', async (): Promise<void> => {
     const tokens = new RedisOidcAdapter('AccessToken', redis, keyPrefix);
     const grantId = `grant-${randomUUID()}`;

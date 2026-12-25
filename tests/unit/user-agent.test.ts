@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { renderDeveloperDashboard } from '../../src/api/developer-pages.js';
+import { renderSessionsPage } from '../../src/api/console/sessions-page.js';
 import { describeUserAgent } from '../../src/api/ui/user-agent.js';
 import type { DeveloperSessionView } from '../../src/developers/session-service.js';
 import { english } from '../../src/locales/en.js';
@@ -14,8 +14,8 @@ const safariIphoneAgent =
 
 describe('describeUserAgent', (): void => {
   it('names the browser major version and OS release', (): void => {
-    expect(describeUserAgent(chromeWindowsAgent)).toBe('Chrome 154 · Windows 10');
-    expect(describeUserAgent(safariIphoneAgent)).toBe('Safari 18 · iOS 18.5');
+    expect(describeUserAgent(chromeWindowsAgent)).toBe('Chrome 154 on Windows 10');
+    expect(describeUserAgent(safariIphoneAgent)).toBe('Safari 18 on iOS 18.5');
   });
 
   it('falls back to the localized label for unrecognized agents', (): void => {
@@ -27,7 +27,7 @@ describe('describeUserAgent', (): void => {
 });
 
 describe('developer session list', (): void => {
-  it('labels the session card while keeping the raw agent on the title attribute', (): void => {
+  it('labels the session while keeping the raw agent on the title attribute', (): void => {
     const sessions: DeveloperSessionView[] = [
       {
         current: true,
@@ -48,20 +48,21 @@ describe('developer session list', (): void => {
         userAgent: 'Current <browser>',
       },
     ];
-    const dashboard = renderDeveloperDashboard({
-      apps: [],
-      csrfToken: 'csrf-token',
-      role: 'developer',
+    const page = renderSessionsPage({
       sessions,
-      username: 'VerifiedPlayer',
-      userUuid: developerUuid,
+      viewer: {
+        csrfToken: 'csrf-token',
+        role: 'developer',
+        username: 'VerifiedPlayer',
+        uuid: developerUuid,
+      },
     });
 
-    expect(dashboard).toContain('Chrome 154 · Windows 10');
-    expect(dashboard).toContain(`title="${chromeWindowsAgent}"`);
-    expect(dashboard).not.toContain('>Mozilla/5.0');
+    expect(page).toContain('Chrome 154 on Windows 10');
+    expect(page).toContain(`title="${chromeWindowsAgent}"`);
+    expect(page).not.toContain('>Mozilla/5.0');
     // The raw agent still renders escaped, and unparseable agents fall back.
-    expect(dashboard).toContain('title="Current &lt;browser&gt;"');
-    expect(dashboard).toContain(english.developer.sessions.unknownAgent);
+    expect(page).toContain('title="Current &lt;browser&gt;"');
+    expect(page).toContain(english.developer.sessions.unknownAgent);
   });
 });

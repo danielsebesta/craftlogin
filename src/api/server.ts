@@ -27,7 +27,7 @@ import { registerBackgroundAssetRoute } from './background-asset.js';
 import { registerCanonicalOriginRedirect } from './canonical-origin.js';
 import type { RegisteredOriginLookup } from './client-directory.js';
 import { CSP_REPORT_BODY_LIMIT, registerCspReportRoute } from './csp-report-route.js';
-import type { CurrentUserLookup } from './current-user.js';
+import type { CurrentUserLookup, StoredUsernameLookup } from './current-user.js';
 import type { DemoPlayer } from './demo-players.js';
 import type { DeveloperAuthentication } from './developer-authentication.js';
 import { registerDeveloperRoutes } from './developer-routes.js';
@@ -97,13 +97,14 @@ export interface ApiServerOptions {
   readonly redis: Pick<Redis, 'eval' | 'get'>;
   readonly readiness: ReadinessCheck;
   readonly trustProxy?: boolean | string[];
-  readonly users: CurrentUserLookup;
+  readonly users: CurrentUserLookup & StoredUsernameLookup;
 }
 
 // Fastify's default of 0 replaces Node's own limit, which would let an unfinished
 // body stay open forever.
 const REQUEST_RECEIVE_TIMEOUT_MS = 60_000;
-// The largest form is 20 redirect URIs of 2,048 characters, percent-encoded.
+// Well above the largest valid form, so a redirect list that is too long is still parsed
+// and answered with the message of the form.
 const BODY_LIMIT_BYTES = 128 * 1_024;
 // Together with the body limit this keeps buffered bodies below the container memory.
 const MAX_CONNECTIONS = 4_096;
@@ -181,11 +182,12 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
     registerAvatarRoutes(server, options.minecraft);
   }
   registerLandingRoutes(server, {
+    issuer: options.issuer,
     showDocumentation: true,
     ...(options.demoPlayer === undefined ? {} : { demoPlayer: options.demoPlayer }),
   });
-  registerLegalRoutes(server);
-  registerDocsRoutes(server);
+  registerLegalRoutes(server, { issuer: options.issuer });
+  registerDocsRoutes(server, { issuer: options.issuer });
   registerAgentGuidanceRoutes(server);
   registerHealthRoute(server, options.readiness);
   registerCspReportRoute(server);
@@ -203,6 +205,11 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
     database: options.database,
     developers: options.developers,
     developerSessions: options.developerSessions,
+    ...(options.fetchImplementation === undefined
+      ? {}
+      : { fetchImplementation: options.fetchImplementation }),
+    httpPort: options.httpPort,
+    issuer: options.issuer,
     logger: server.log,
     redis: options.redis,
     users: options.users,
@@ -238,7 +245,6 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
     logger: server.log,
     ...(options.ownerUuid === undefined ? {} : { ownerUuid: options.ownerUuid }),
     sessions: options.developerSessions,
-    showDocumentation: true,
     users: options.users,
     ...(options.minecraft === undefined ? {} : { players: options.minecraft.players }),
   });

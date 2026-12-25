@@ -1959,7 +1959,7 @@ paths:
           name: v
           required: false
         - schema:
-            pattern: ^(?:cl_developer_console|cl_[A-Za-z0-9_-]{32})$
+            pattern: ^(?:cl_developer_console|cl_account|cl_[A-Za-z0-9_-]{32})$
             type: string
           in: path
           name: clientId

@@ -1,50 +1,95 @@
 import { english } from '../locales/en.js';
 import { escapeHtml } from './html.js';
 import { highlightCode } from './ui/code-highlight.js';
-import { renderPageDocument } from './ui/document.js';
+import { renderCopyButton } from './ui/copy-button.js';
+import { renderPageDocument, type PageShare } from './ui/document.js';
 import { renderIcon } from './ui/icons.js';
 import { DEMO_PLAYER, formatShowcaseCaption, type DemoPlayer } from './demo-players.js';
+import { renderLinkedText } from './ui/linked-text.js';
+import { renderSideNav, type SideNavItem } from './ui/side-nav.js';
 import { siteHeader } from './ui/site-chrome.js';
+import { renderTitleRow } from './ui/title-row.js';
 
 export interface DocsPageInput {
   readonly demoPlayer?: DemoPlayer;
+  readonly share?: PageShare;
 }
+
+// Each ID names a group of strings and the section it fills. The links of the sidebar take their
+// words from the same headings, so a link and the section it leads to cannot differ.
+const SECTIONS = [
+  'quickstart',
+  'flow',
+  'claims',
+  'sessions',
+  'api',
+  'avatars',
+  'security',
+] as const;
+
 const QUICKSTART_ICONS = ['briefcase', 'link', 'user'] as const;
 
 // Capeless players would render an empty image, so the gallery skips cape views.
 const CAPE_TEXTURE_VIEWS = new Set(['cape', 'elytra', 'wings']);
 
-function codeBlock(code: string, label: string): string {
-  return `<pre class="code-block docs-code" tabindex="0" aria-label="${escapeHtml(label)}"><code>${highlightCode(code)}</code></pre>`;
+function codeBlock(code: string, label: string, id?: string): string {
+  const idAttribute = id === undefined ? '' : ` id="${id}"`;
+  return `<pre class="code-block docs-code" tabindex="0" aria-label="${escapeHtml(label)}"><code${idAttribute}>${highlightCode(code)}</code></pre>`;
 }
 
+function copyableCodeBlock(id: string, heading: string, code: string): string {
+  return `<div class="docs-code-head">
+            <h3>${escapeHtml(heading)}</h3>
+            ${renderCopyButton({ subject: heading, target: `#${id}` })}
+          </div>
+          ${codeBlock(code, heading, id)}
+          <p class="docs-code-note">${escapeHtml(english.docs.quickstart.placeholderNote)}</p>`;
+}
+
+function renderDefinitionTable(
+  headings: { readonly name: string; readonly value: string },
+  rows: readonly { readonly detail: string; readonly name: string }[],
+): string {
+  return `<table class="table docs-definition-table">
+            <thead><tr><th scope="col">${escapeHtml(headings.name)}</th><th scope="col">${escapeHtml(headings.value)}</th></tr></thead>
+            <tbody>
+${rows
+  .map(
+    (row): string =>
+      `              <tr><th scope="row"><code>${escapeHtml(row.name)}</code></th><td>${escapeHtml(row.detail)}</td></tr>`,
+  )
+  .join('\n')}
+            </tbody>
+          </table>`;
+}
+
+// The rows are stacked on small screens. Changing `display` drops the implicit table
+// semantics in some browsers, so the roles are written out.
 function renderEndpointTable(
   endpoints: readonly { readonly detail: string; readonly method: string; readonly path: string }[],
   label: string,
 ): string {
   const strings = english.docs.api;
-  return `<div class="table-wrap" role="region" aria-label="${escapeHtml(label)}" tabindex="0">
-              <table class="table table-scrollable docs-endpoints">
-                <thead>
-                  <tr>
-                    <th scope="col">${escapeHtml(strings.methodHeading)}</th>
-                    <th scope="col">${escapeHtml(strings.endpointHeading)}</th>
-                    <th scope="col">${escapeHtml(strings.purposeHeading)}</th>
-                  </tr>
-                </thead>
-                <tbody>
+  return `<table class="table docs-endpoints" role="table" aria-label="${escapeHtml(label)}">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">${escapeHtml(strings.methodHeading)}</th>
+                <th scope="col" role="columnheader">${escapeHtml(strings.endpointHeading)}</th>
+                <th scope="col" role="columnheader">${escapeHtml(strings.purposeHeading)}</th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
 ${endpoints
   .map(
-    (endpoint): string => `                  <tr>
-                    <td><span class="method">${escapeHtml(endpoint.method)}</span></td>
-                    <th scope="row"><code>${escapeHtml(endpoint.path)}</code></th>
-                    <td>${escapeHtml(endpoint.detail)}</td>
-                  </tr>`,
+    (endpoint): string => `              <tr role="row">
+                <td role="cell"><span class="method">${escapeHtml(endpoint.method)}</span></td>
+                <th scope="row" role="rowheader"><code>${escapeHtml(endpoint.path)}</code></th>
+                <td role="cell">${escapeHtml(endpoint.detail)}</td>
+              </tr>`,
   )
   .join('\n')}
-                </tbody>
-              </table>
-            </div>`;
+            </tbody>
+          </table>`;
 }
 
 export function renderDocsPage(input: DocsPageInput = {}): string {
@@ -52,89 +97,50 @@ export function renderDocsPage(input: DocsPageInput = {}): string {
   const demoPlayer = input.demoPlayer ?? DEMO_PLAYER;
 
   return renderPageDocument({
-    content: `      <aside class="docs-rail" aria-labelledby="docs-navigation-heading">
-        <nav class="docs-toc" aria-label="${escapeHtml(strings.tableOfContents.heading)}">
-          <h2 id="docs-navigation-heading">${escapeHtml(strings.tableOfContents.heading)}</h2>
-          <ol>
-${strings.tableOfContents.items
-  .map(
-    (item): string =>
-      `            <li><a href="${escapeHtml(item.href)}">${escapeHtml(item.label)}</a></li>`,
-  )
-  .join('\n')}
-          </ol>
-        </nav>
-      </aside>
-      <article class="docs-content">
-        <h1 class="docs-title">${escapeHtml(strings.title)}</h1>
-        <p class="section-intro">${escapeHtml(strings.description)}</p>
+    content: `        ${renderTitleRow({ heading: strings.title, lead: strings.description })}
         <section class="docs-section" id="quickstart" aria-labelledby="quickstart-heading">
           <h2 class="icon-heading" id="quickstart-heading">${renderIcon('code', 'heading-icon')}${escapeHtml(strings.quickstart.heading)}</h2>
-          <p class="section-intro">${escapeHtml(strings.quickstart.intro)}</p>
+          <p>${escapeHtml(strings.quickstart.intro)}</p>
           <ol class="docs-steps">
 ${strings.quickstart.steps
   .map(
     (step, index): string => `            <li>
               ${renderIcon(QUICKSTART_ICONS[index] ?? 'check', 'list-icon')}
-              <h3>${escapeHtml(step.title)}</h3>
-              <p>${escapeHtml(step.detail)}</p>
+              <div>
+                <h3>${escapeHtml(step.title)}</h3>
+                <p>${renderLinkedText(step.detail, { consoleLink: { href: '/developers', label: strings.quickstart.consoleLinkLabel } })}</p>
+              </div>
             </li>`,
   )
   .join('\n')}
           </ol>
-          <h3>${escapeHtml(strings.quickstart.configurationHeading)}</h3>
-          ${codeBlock(strings.quickstart.configurationCode, strings.quickstart.configurationHeading)}
-          <p class="docs-callout">${escapeHtml(strings.quickstart.libraryNotice)}</p>
+          ${copyableCodeBlock('docs-configuration', strings.quickstart.configurationHeading, strings.quickstart.configurationCode)}
+          <p class="notice">${escapeHtml(strings.quickstart.libraryNotice)}</p>
         </section>
 
         <section class="docs-section" id="flow" aria-labelledby="flow-heading">
           <h2 class="icon-heading" id="flow-heading">${renderIcon('login', 'heading-icon')}${escapeHtml(strings.flow.heading)}</h2>
-          <p class="section-intro">${escapeHtml(strings.flow.intro)}</p>
-          <div class="flow-block">
-            <h3>${escapeHtml(strings.flow.authorizeHeading)}</h3>
-            ${codeBlock(strings.flow.authorizeCode, strings.flow.authorizeHeading)}
-          </div>
-          <div class="flow-block">
-            <h3>${escapeHtml(strings.flow.callbackHeading)}</h3>
-            <p>${escapeHtml(strings.flow.callbackText)}</p>
-          </div>
-          <div class="flow-block">
-            <h3>${escapeHtml(strings.flow.tokenHeading)}</h3>
-            ${codeBlock(strings.flow.tokenCode, strings.flow.tokenHeading)}
-          </div>
-          <p class="docs-callout">${escapeHtml(strings.flow.confidentialNote)}</p>
+          <p>${escapeHtml(strings.flow.intro)}</p>
+          ${copyableCodeBlock('docs-authorization-request', strings.flow.authorizeHeading, strings.flow.authorizeCode)}
+          <h3>${escapeHtml(strings.flow.callbackHeading)}</h3>
+          <p>${escapeHtml(strings.flow.callbackText)}</p>
+          <h3>${escapeHtml(strings.flow.tokenHeading)}</h3>
+          ${codeBlock(strings.flow.tokenCode, strings.flow.tokenHeading)}
+          <p class="notice">${escapeHtml(strings.flow.confidentialNote)}</p>
         </section>
 
         <section class="docs-section" id="claims" aria-labelledby="claims-heading">
-          <h2 class="icon-heading" id="claims-heading">${renderIcon('user', 'heading-icon')}${escapeHtml(strings.claims.heading)}</h2>
-          <p class="section-intro">${escapeHtml(strings.claims.intro)}</p>
+          <h2 class="icon-heading" id="claims-heading">${renderIcon('info', 'heading-icon')}${escapeHtml(strings.claims.heading)}</h2>
+          <p>${escapeHtml(strings.claims.intro)}</p>
           <div class="docs-columns">
-            <div>
-              <table class="table docs-definition-table">
-                <thead><tr><th scope="col">${escapeHtml(strings.claims.scopeHeading)}</th><th scope="col">${escapeHtml(strings.claims.purposeHeading)}</th></tr></thead>
-                <tbody>
-${strings.claims.scopes
-  .map(
-    (scope): string =>
-      `                  <tr><th scope="row"><code>${escapeHtml(scope.name)}</code></th><td>${escapeHtml(scope.detail)}</td></tr>`,
-  )
-  .join('\n')}
-                </tbody>
-              </table>
-            </div>
-            <div>
-              <table class="table docs-definition-table">
-                <thead><tr><th scope="col">${escapeHtml(strings.claims.claimHeading)}</th><th scope="col">${escapeHtml(strings.claims.valueHeading)}</th></tr></thead>
-                <tbody>
-${strings.claims.claims
-  .map(
-    (claim): string =>
-      `                  <tr><th scope="row"><code>${escapeHtml(claim.name)}</code></th><td>${escapeHtml(claim.detail)}</td></tr>`,
-  )
-  .join('\n')}
-                </tbody>
-              </table>
-            </div>
+            ${renderDefinitionTable(
+              { name: strings.claims.scopeHeading, value: strings.claims.purposeHeading },
+              strings.claims.scopes,
+            )}
+            ${renderDefinitionTable(
+              { name: strings.claims.claimHeading, value: strings.claims.valueHeading },
+              strings.claims.claims,
+            )}
           </div>
           <h3>${escapeHtml(strings.claims.exampleHeading)}</h3>
           ${codeBlock(strings.claims.exampleCode, strings.claims.exampleHeading)}
@@ -142,7 +148,7 @@ ${strings.claims.claims
 
         <section class="docs-section" id="sessions" aria-labelledby="sessions-heading">
           <h2 class="icon-heading" id="sessions-heading">${renderIcon('key', 'heading-icon')}${escapeHtml(strings.sessions.heading)}</h2>
-          <p class="section-intro">${escapeHtml(strings.sessions.intro)}</p>
+          <p>${escapeHtml(strings.sessions.intro)}</p>
           <dl class="docs-topics">
 ${strings.sessions.items
   .map(
@@ -155,7 +161,7 @@ ${strings.sessions.items
 
         <section class="docs-section" id="api" aria-labelledby="api-heading">
           <h2 class="icon-heading" id="api-heading">${renderIcon('server', 'heading-icon')}${escapeHtml(strings.api.heading)}</h2>
-          <p class="section-intro">${escapeHtml(strings.api.intro)}</p>
+          <p>${escapeHtml(strings.api.intro)}</p>
 ${strings.api.groups
   .map(
     (
@@ -165,26 +171,22 @@ ${strings.api.groups
           ${renderEndpointTable(group.endpoints, group.heading)}`,
   )
   .join('\n')}
-          <p class="docs-reference-link">${escapeHtml(strings.api.openApiText)} <a href="/openapi.yaml">${escapeHtml(strings.api.openApiAction)}</a></p>
+          <p>${escapeHtml(strings.api.openApiText)} <a href="/openapi.yaml">${escapeHtml(strings.api.openApiAction)}</a></p>
         </section>
 
         <section class="docs-section" id="avatars" aria-labelledby="avatars-heading">
-          <h2 class="icon-heading" id="avatars-heading">${renderIcon('gamepad', 'heading-icon')}${escapeHtml(strings.avatars.heading)}</h2>
-          <p class="section-intro">${escapeHtml(strings.avatars.intro)}</p>
+          <h2 class="icon-heading" id="avatars-heading">${renderIcon('image', 'heading-icon')}${escapeHtml(strings.avatars.heading)}</h2>
+          <p>${escapeHtml(strings.avatars.intro)}</p>
           ${codeBlock(strings.avatars.template, strings.avatars.heading)}
-          <dl class="summary-list summary-list-stacked">
-${strings.avatars.parameters
-  .map(
-    (parameter): string =>
-      `            <div><dt><code>${escapeHtml(parameter.name)}</code></dt><dd>${escapeHtml(parameter.detail)}</dd></div>`,
-  )
-  .join('\n')}
-          </dl>
+          ${renderDefinitionTable(
+            { name: strings.avatars.parameterHeading, value: strings.avatars.valueHeading },
+            strings.avatars.parameters,
+          )}
           <ul class="avatar-showcase">
 ${strings.avatars.views
   .filter((view): boolean => demoPlayer.hasCape !== false || !CAPE_TEXTURE_VIEWS.has(view.name))
   .map(
-    (view): string => `            <li class="card card-compact avatar-card">
+    (view): string => `            <li class="avatar-card">
               <img src="/api/avatars/${encodeURIComponent(demoPlayer.uuid)}/${view.name}" alt="${escapeHtml(strings.avatars.exampleAlt)}: ${escapeHtml(view.name)}" width="128" height="128" loading="lazy" decoding="async">
               <h3><code>${escapeHtml(view.name)}</code></h3>
               <p>${escapeHtml(view.detail)}</p>
@@ -197,7 +199,7 @@ ${strings.avatars.views
 
         <section class="docs-section" id="security" aria-labelledby="security-heading">
           <h2 class="icon-heading" id="security-heading">${renderIcon('shield', 'heading-icon')}${escapeHtml(strings.security.heading)}</h2>
-          <p class="section-intro">${escapeHtml(strings.security.intro)}</p>
+          <p>${escapeHtml(strings.security.intro)}</p>
           <ol class="security-list">
 ${strings.security.items
   .map(
@@ -206,12 +208,19 @@ ${strings.security.items
   )
   .join('\n')}
           </ol>
-        </section>
-      </article>`,
+        </section>`,
     description: strings.description,
     header: siteHeader('/docs/'),
-    mainClass: 'container docs-shell',
-    script: ['/assets/docs-scrollspy.js'],
+    layout: 'wide',
+    mainClass: 'reading',
+    script: ['/assets/docs-scrollspy.js', '/assets/copy-button.js'],
+    ...(input.share === undefined ? {} : { share: input.share }),
+    sideNav: renderSideNav(strings.tableOfContents, [
+      {
+        heading: strings.tableOfContents,
+        items: SECTIONS.map((id): SideNavItem => ({ href: `#${id}`, label: strings[id].heading })),
+      },
+    ]),
     stylesheet: '/assets/docs.css',
     title: strings.title,
   });

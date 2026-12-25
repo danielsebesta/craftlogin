@@ -8,17 +8,26 @@ CraftLogin authenticates a Minecraft Java Edition identity. The issuer is `https
 
 Use a maintained OIDC library. Do not implement OAuth, discovery, token exchange, or JWT validation manually. Use Authorization Code Flow with `response_type=code`, scopes `openid profile`, an exact registered callback URI, a fresh cryptographically random state, and PKCE `code_challenge_method=S256`. CraftLogin requires PKCE for public and confidential clients. Use a nonce when the library supports or requires it.
 
-Request `offline_access` only when persistent delegated access is required. Refresh tokens are credentials and need protected storage and correct rotation handling.
+Request `offline_access` only when persistent delegated access is required, and send `prompt=consent` with it. Without that prompt the scope is dropped without an error and no refresh token is issued. Refresh tokens are credentials and need protected storage and correct rotation handling.
 
 ## Client types and registration
 
-The developer registers an application and exact callback URIs in `https://craftlogin.com/developers`.
+The developer registers an application and exact callback URIs in `https://craftlogin.com/developers`. Registration is open to every player with a Minecraft: Java Edition account and needs no approval. The developer signs in by joining the server or with Microsoft; a skin sign-in does not open the Developer Console. Registration needs a person in a browser, so ask the user for the client ID instead of trying to register an application.
 
 - A confidential client has a trusted server capable of protecting `CRAFTLOGIN_CLIENT_SECRET`.
 - A public client cannot protect a secret and must not be configured with one.
 - Browser-only, mobile, and distributed binaries are public clients.
 - Never ask a user to paste a client secret into an AI prompt.
 - Never expose a secret in browser JavaScript, source control, logs, rendered errors, or snapshots.
+
+Limits and rules:
+
+- A developer can own up to 25 applications. At the limit, one has to be deleted first.
+- An application name uses letters, digits, spaces and simple punctuation, with one alphabet in each word. It cannot contain "CraftLogin", a web address or emoji.
+- An application can have up to 20 redirect URIs with at most 8 KB in total.
+- Changing the redirect URIs or the icon of a verified application clears its verified badge until the next review.
+- The verified badge is an optional manual review by a CraftLogin administrator. It is a trust signal on the sign-in page and never changes what an application can do.
+- An administrator can block a developer. The provider then treats their applications as unknown: a sign-in ends on a CraftLogin error page instead of your callback, token requests fail with `invalid_client`, and access tokens are refused. Do not retry in a loop.
 
 Suggested configuration:
 

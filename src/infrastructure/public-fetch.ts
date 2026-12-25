@@ -2,6 +2,8 @@ import { readBoundedResponseBody } from '../mojang/bounded-body.js';
 import { WorkBudget, WorkBudgetExceededError } from './work-budget.js';
 
 const REQUEST_WINDOW_MS = 60_000;
+// A browser asks for every face of an administrator list at once, and none may be cached yet.
+const WAITING_REQUESTS = 64;
 // A caller deadline that passed this soon after the request left the queue was used
 // up by waiting, which says nothing about the upstream.
 const MEANINGFUL_ATTEMPT_MS = 2_000;
@@ -38,7 +40,7 @@ export function createPublicFetch(
     if (provider === undefined) {
       if (providers.size >= 16) throw new WorkBudgetExceededError('Upstream budget exhausted');
       provider = {
-        budget: new WorkBudget(8, 32),
+        budget: new WorkBudget(8, WAITING_REQUESTS),
         retryAt: 0,
         windowCount: 0,
         windowStartedAt: 0,

@@ -1,74 +1,100 @@
+import type { FastifyBaseLogger } from 'fastify';
+
+import { FIRST_PARTY_CLIENT_IDS } from '../developers/console-client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
+import { getErrorKind } from '../logging/error-kind.js';
 import type { ClientDirectoryEntry, ClientDirectoryLookup } from './interaction-routes.js';
 
 export interface RegisteredOriginLookup {
   isAllowedOrigin(origin: string): Promise<boolean>;
 }
 
-// The origin allowlist scans at most once per window; up to 30s stale is fine
-// since CORS here only gates reads on public endpoints.
+// The origin allowlist scans at most once per window. A stale answer is fine, for this
+// long and while a new scan runs, since CORS here only gates reads on public endpoints.
 const ALLOWED_ORIGINS_TTL_MS = 30 * 1_000;
 
-interface AllowedOriginsSnapshot {
-  readonly origins: ReadonlySet<string>;
-  readonly readAt: number;
-}
+const MAX_SCANNED_CLIENTS = 10_000;
+// Everything up to the end of the host and port, for every spelling the URL parser accepts.
+// It takes any number of slashes, forward or backward, and also none.
+const ORIGIN_PREFIX_PATTERN = String.raw`^[^:]*:[/\\]*[^/\\?#]*`;
 
+/** Keeps answering while the database is slow or down: anyone can send an Origin header. */
 export class OriginAllowlistCache {
-  private inflight: Promise<ReadonlySet<string>> | null = null;
-  private snapshot: AllowedOriginsSnapshot | undefined;
+  private checkedAt: number | undefined;
+  private origins: ReadonlySet<string> = new Set();
+  private refreshing: Promise<void> | undefined;
 
   public constructor(
     private readonly load: () => Promise<ReadonlySet<string>>,
+    private readonly onFailure: (error: unknown) => void,
     private readonly ttlMs: number = ALLOWED_ORIGINS_TTL_MS,
   ) {}
 
-  public async get(): Promise<ReadonlySet<string>> {
-    const snapshot = this.snapshot;
-    if (snapshot !== undefined && Date.now() - snapshot.readAt <= this.ttlMs) {
-      return snapshot.origins;
+  /** Never rejects. Without a successful scan, no origin is allowed. */
+  public async has(origin: string): Promise<boolean> {
+    const refreshing = this.refreshIfStale();
+    if (this.origins.has(origin)) {
+      return true;
     }
-    // Concurrent misses share one scan instead of stampeding the database.
-    this.inflight ??= this.loadOnce();
-    try {
-      return await this.inflight;
-    } finally {
-      this.inflight = null;
-    }
+    // The origin may belong to an application that is newer than the last scan. Only
+    // unknown origins wait, so a slow scan does not delay the established ones.
+    await refreshing;
+    return this.origins.has(origin);
   }
 
-  private async loadOnce(): Promise<ReadonlySet<string>> {
-    try {
-      const origins = await this.load();
-      this.snapshot = { origins, readAt: Date.now() };
-      return origins;
-    } catch (error: unknown) {
-      // A transient database failure must not break CORS for known origins.
-      if (this.snapshot !== undefined) {
-        return this.snapshot.origins;
-      }
-      throw error;
+  private async refreshIfStale(): Promise<void> {
+    if (this.checkedAt !== undefined && Date.now() - this.checkedAt <= this.ttlMs) {
+      return;
     }
+    // Concurrent misses share one scan instead of stampeding the database.
+    this.refreshing ??= this.refresh().finally((): void => {
+      this.refreshing = undefined;
+    });
+    await this.refreshing;
+  }
+
+  private async refresh(): Promise<void> {
+    try {
+      this.origins = await this.load();
+    } catch (error: unknown) {
+      // The last known origins stay, and the next try waits for a whole window.
+      this.onFailure(error);
+    }
+    this.checkedAt = Date.now();
   }
 }
 
 export class PrismaClientDirectory implements ClientDirectoryLookup, RegisteredOriginLookup {
   private readonly allowedOrigins: OriginAllowlistCache;
 
-  public constructor(private readonly database: PrismaClient) {
-    this.allowedOrigins = new OriginAllowlistCache((): Promise<ReadonlySet<string>> =>
-      this.scanOrigins(),
+  public constructor(
+    private readonly database: PrismaClient,
+    logger: Pick<FastifyBaseLogger, 'warn'>,
+    private readonly maxScannedClients = MAX_SCANNED_CLIENTS,
+  ) {
+    this.allowedOrigins = new OriginAllowlistCache(
+      (): Promise<ReadonlySet<string>> => this.scanOrigins(),
+      (error): void => {
+        logger.warn({ errorKind: getErrorKind(error) }, 'Origin allowlist scan failed');
+      },
     );
   }
 
   public async findClient(clientId: string): Promise<ClientDirectoryEntry | undefined> {
     const client = await this.database.app.findUnique({
-      select: { iconHash: true, name: true, skinVerificationEnabled: true, verifiedAt: true },
+      select: {
+        createdAt: true,
+        iconHash: true,
+        name: true,
+        skinVerificationEnabled: true,
+        verifiedAt: true,
+      },
       where: { clientId },
     });
     return client === null
       ? undefined
       : {
+          createdAt: client.createdAt,
           ...(client.iconHash === null ? {} : { iconHash: client.iconHash }),
           name: client.name,
           skinVerificationEnabled: client.skinVerificationEnabled,
@@ -90,23 +116,32 @@ export class PrismaClientDirectory implements ClientDirectoryLookup, RegisteredO
       return false;
     }
 
-    return (await this.allowedOrigins.get()).has(origin);
+    return await this.allowedOrigins.has(origin);
   }
 
   private async scanOrigins(): Promise<ReadonlySet<string>> {
-    // A hard ceiling keeps the periodic rescan bounded if the registry ever
-    // grows unexpectedly; truncation fails closed (fewer allowed origins).
-    const clients = await this.database.app.findMany({
-      select: { redirectUris: true },
-      take: 10_000,
-    });
+    // Anyone can register applications, so a hard ceiling bounds the periodic rescan and
+    // reviewed, then older, applications come first: new ones cannot push them out. The
+    // database cuts the lists down to their distinct origins, because full lists are large
+    // enough for a few accounts to make the scan time out.
+    const rows = await this.database.$queryRaw<{ prefix: string | null }[]>`
+      SELECT DISTINCT substring(redirect."uri", ${ORIGIN_PREFIX_PATTERN}::text) AS "prefix"
+      FROM (
+        SELECT app."redirectUris"
+        FROM "App" app
+        LEFT JOIN "Developer" owner ON owner."uuid" = app."ownerUuid"
+        WHERE owner."blockedAt" IS NULL OR app."clientId" = ANY(${FIRST_PARTY_CLIENT_IDS}::text[])
+        ORDER BY app."verifiedAt" ASC NULLS LAST, app."createdAt" ASC, app."id" ASC
+        LIMIT ${this.maxScannedClients}
+      ) client
+      CROSS JOIN LATERAL unnest(client."redirectUris") AS redirect("uri")
+    `;
     const origins = new Set<string>();
-    for (const client of clients) {
-      for (const redirectUri of client.redirectUris) {
-        const origin = URL.parse(redirectUri)?.origin;
-        if (origin !== undefined && origin !== 'null') {
-          origins.add(origin);
-        }
+    for (const { prefix } of rows) {
+      // The URL parser stays the one place that knows letter case, default ports and IDNs.
+      const origin = prefix === null ? undefined : URL.parse(prefix)?.origin;
+      if (origin !== undefined && origin !== 'null') {
+        origins.add(origin);
       }
     }
     return origins;
