@@ -151,6 +151,8 @@ the configuration or appoint another administrator first.
 
 - CI runs `npm audit --audit-level=high`, Gitleaks secret scanning, SBOM generation
   (`npm sbom --sbom-format=cyclonedx`), and a Trivy image scan.
+- `.trivyignore` lists the image findings that are accepted because Debian has no fix. Each entry
+  names one CVE, gives the reason and expires, so the scan fails again and someone looks at it.
 - Root `overrides` pin patched transitive releases; re-run `npm audit` and the affected tests before
   changing them.
 - `npm ci --ignore-scripts` plus an explicit `npx prisma generate` keeps dependency install scripts
