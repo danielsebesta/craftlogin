@@ -43,7 +43,8 @@ interface PacketSerializer {
 }
 
 describe('void world packet encoding', (): void => {
-  it.each(minecraftProtocol.supportedVersions)(
+  // The library also accepts releases between the listed ones. Some have packets of their own.
+  it.each([...minecraftProtocol.supportedVersions, '1.9.2', '1.16', '1.16.1', '1.16.3'])(
     'encodes login, position, chat and chunk packets for %s',
     (version): void => {
       const mcData = getMinecraftData(version);
@@ -67,7 +68,8 @@ describe('void world packet encoding', (): void => {
           name: 'login',
           params: createJoinGamePacket(mcData, {
             entityId: 1,
-            maxPlayers: 100,
+            // More than the single byte that versions before 1.16 have for it.
+            maxPlayers: 1_024,
           }),
         });
       }).not.toThrow();
@@ -300,6 +302,25 @@ describe('void world packet encoding', (): void => {
       expect(nbt.data.value.text.value).toBe('Kicked');
       expect(nbt.data.value.color.value).toBe(color);
     }
+  });
+
+  it('sends an application name only with characters the client can read', (): void => {
+    // Four bytes in UTF-8: a Japanese character and an emoji. Java cannot read them in NBT.
+    const message = 'Enter code K7X2QM\nSigning in to "\u{20bb7}\u91ce\u5bb6 \u{1f5fa}"';
+    const kick = (version: string): string => {
+      const mcData = getMinecraftData(version);
+      if (mcData === null) {
+        throw new Error(`Minecraft data unavailable for ${version}`);
+      }
+      return JSON.stringify(createKickReason(mcData, message, 'white', false));
+    };
+
+    for (const version of ['1.20.4', '1.21.4', '26.1']) {
+      expect(kick(version), version).toContain('\ufffd\u91ce\u5bb6 \ufffd');
+      expect(kick(version), version).not.toMatch(/[\u{10000}-\u{10ffff}]/u);
+    }
+    // Older versions get JSON in plain UTF-8 and show the name as it is.
+    expect(kick('1.20.2')).toContain('\u{20bb7}\u91ce\u5bb6 \u{1f5fa}');
   });
 
   it.each([
@@ -554,7 +575,7 @@ describe('void world packet encoding', (): void => {
 describe('void world delivery', (): void => {
   // Representative release versions across every chunk and login packet generation, including the
   // lobby path that streams chunk data (previously only the chunk-free verification path ran 26.1).
-  it.each(['1.8.8', '1.12.2', '1.16.5', '1.18.2', '1.20.2', '1.21.4', '26.1'])(
+  it.each(['1.8.8', '1.12.2', '1.16.1', '1.16.5', '1.18.2', '1.20.2', '1.21.4', '26.1'])(
     'presents the void and delivers a play-state kick on %s',
     async (version): Promise<void> => {
       const delivery = await runVoidSession(version);
