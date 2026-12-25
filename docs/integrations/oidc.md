@@ -5,11 +5,22 @@ maintained OIDC client library rather than implementing OAuth or token validatio
 
 ## Before you start
 
-Create an application in the CraftLogin Developer Console and record:
+Sign in to the [Developer Console](https://craftlogin.com/developers) with your Minecraft account
+and create an application. Any player can do this: you join the server or sign in with Microsoft,
+and no approval is needed. Record:
 
 - the client ID;
 - the client secret, shown once, for a confidential server-side client;
 - every exact callback URI.
+
+You can own up to 25 applications. A name uses letters, digits, spaces and simple punctuation, with
+one alphabet in each word. It cannot contain "CraftLogin", a web address or emoji. An application
+can have up to 20 redirect URIs with at most 8 KB in total. You can ask for a review of your
+application at any time. An approved application shows a verified badge on the sign-in page. The
+badge is a trust signal only: applications without it work the same way.
+
+An administrator can block a developer who breaks the terms. That developer's applications then stop
+signing players in, and their access and refresh tokens are refused.
 
 Choose a **confidential client** when a trusted backend can protect a secret. Browser-only, mobile,
 desktop, and other clients that cannot protect a secret must be **public clients**. Never put a
@@ -41,8 +52,10 @@ CraftLogin requires PKCE S256 for public **and** confidential clients. Validate 
 stored state exactly once on callback. Keep state, nonce, and the PKCE verifier server-side or in
 appropriately protected, temporary cookies.
 
-Request `offline_access` only when the application genuinely needs a refresh token. Refresh tokens
-are sensitive credentials and require protected storage and rotation handling.
+Request `offline_access` only when the application genuinely needs a refresh token, and send
+`prompt=consent` with it. Without that prompt the scope is dropped without an error and no refresh
+token is issued. Refresh tokens are sensitive credentials and require protected storage and rotation
+handling.
 
 ## Callback and local session
 

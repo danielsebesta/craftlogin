@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   asInteractionStateError,
+  OAuthInteractionExpiredError,
   OAuthInteractionStateError,
 } from '../../src/oauth/interaction-gateway.js';
 import {
@@ -19,11 +20,13 @@ import {
 } from '../../src/oauth/session-security.js';
 
 describe('expired OIDC interaction mapping', (): void => {
-  it('converts the provider SessionNotFound into a shared state error', (): void => {
+  it('converts the provider SessionNotFound into the expired state error', (): void => {
     const expired = new oidcErrors.SessionNotFound('interaction is gone');
 
     const mapped = asInteractionStateError(expired);
 
+    expect(mapped).toBeInstanceOf(OAuthInteractionExpiredError);
+    // Handlers that only ask whether the state is wrong still recognise it.
     expect(mapped).toBeInstanceOf(OAuthInteractionStateError);
     expect(mapped).toMatchObject({ cause: expired });
   });

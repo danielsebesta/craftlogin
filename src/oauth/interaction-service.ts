@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import type {
   RedisVerificationStore,
@@ -11,19 +12,28 @@ import type { SkinVerificationLookup } from '../verification/skin-verification-s
 import { getErrorKind } from '../logging/error-kind.js';
 import { permitsAuthenticationContext } from './authentication-context.js';
 import type { OAuthInteractionContext, OAuthInteractionGateway } from './interaction-gateway.js';
-import { OAuthInteractionStateError } from './interaction-gateway.js';
+import {
+  OAuthInteractionIdentityError,
+  OAuthInteractionStateError,
+} from './interaction-gateway.js';
 import {
   MICROSOFT_OAUTH_ACR,
   MINECRAFT_ONLINE_MODE_ACR,
   MINECRAFT_PROFILE_SKIN_ACR,
 } from './constants.js';
 
+// Storing one result takes milliseconds, so this is far longer than a healthy finalization.
+const FINALIZATION_CHECKS = 20;
+const FINALIZATION_CHECK_INTERVAL_MS = 150;
+
 interface VerificationInteractionStore {
   allocate(interactionId: string, clientName?: string): Promise<string>;
   claimVerified(interactionId: string, confirmationCode?: string): Promise<VerifiedClaimResult>;
   completeFinalization(claim: VerificationFinalizationClaim): Promise<boolean>;
+  discardFinalization(claim: VerificationFinalizationClaim): Promise<boolean>;
   getStatus(interactionId: string): Promise<VerificationStatus>;
   releaseFinalization(claim: VerificationFinalizationClaim): Promise<boolean>;
+  renew(interactionId: string, clientName?: string): Promise<string>;
   reset(interactionId: string): Promise<boolean>;
 }
 
@@ -46,7 +56,8 @@ interface SkinInteractionVerification {
 }
 
 export interface SkinInteractionChallenge {
-  readonly height: 32 | 64;
+  /** False for a player on a default skin, who has nothing to save before the upload. */
+  readonly hasOriginalSkin: boolean;
   readonly model: 'classic' | 'slim';
   readonly username: string;
 }
@@ -63,7 +74,7 @@ export interface PendingOAuthInteraction {
   readonly accountId?: string;
   readonly code?: string;
   /** Where the browser lands after this authorization, shown so a changed target is visible. */
-  readonly redirectHost?: string;
+  readonly redirectHost: string;
   readonly skinChallenge?: SkinInteractionChallenge;
   readonly allowsSkinVerification?: boolean;
   readonly allowsOnlineVerification?: boolean;
@@ -74,8 +85,15 @@ export interface PendingOAuthInteraction {
   readonly verifiedPlayer?: AuthenticatedMinecraftPlayer;
 }
 
+/** The player finished this step before, so the browser only has to go on. */
+export interface AnsweredOAuthInteraction {
+  readonly kind: 'answered';
+  readonly redirectTo: string;
+}
+
 export type OAuthInteractionCompletion =
-  { status: 'complete'; redirectTo: string } | { status: 'code_mismatch' | 'expired' | 'pending' };
+  | { status: 'complete'; redirectTo: string }
+  | { status: 'attempts_exhausted' | 'code_mismatch' | 'expired' | 'pending' };
 
 export interface OAuthInteractionAbortion {
   readonly redirectTo: string;
@@ -90,8 +108,10 @@ export class OAuthInteractionService {
           | 'allocate'
           | 'claimVerified'
           | 'completeFinalization'
+          | 'discardFinalization'
           | 'getStatus'
           | 'releaseFinalization'
+          | 'renew'
           | 'reset'
         >
       | VerificationInteractionStore,
@@ -105,15 +125,17 @@ export class OAuthInteractionService {
     request: IncomingMessage,
     response: ServerResponse,
     expectedInteractionId?: string,
-  ): Promise<PendingOAuthInteraction> {
+  ): Promise<AnsweredOAuthInteraction | PendingOAuthInteraction> {
     const { context: interaction } = await this.requireActiveInteraction(
       request,
       response,
       expectedInteractionId,
     );
     const redirectHost = redirectHostOf(interaction);
-    const destination = redirectHost === undefined ? {} : { redirectHost };
     if (interaction.promptName === 'consent') {
+      if (interaction.answeredUrl !== undefined) {
+        return { kind: 'answered', redirectTo: interaction.answeredUrl };
+      }
       if (interaction.sessionAccountId === undefined) {
         throw new OAuthInteractionStateError(
           'The consent interaction has no authenticated account',
@@ -124,22 +146,41 @@ export class OAuthInteractionService {
         clientId: interaction.clientId,
         interactionId: interaction.interactionId,
         kind: 'consent',
-        ...destination,
+        redirectHost,
         scope: consentScope(interaction),
       };
     }
     if (interaction.promptName !== 'login') {
       throw new OAuthInteractionStateError('The OIDC interaction prompt is not supported');
     }
+    const status = await this.verification.getStatus(interaction.interactionId);
+    if (status.status === 'expired' && status.finalized === true) {
+      const redirectTo = await this.readAnsweredUrl(request, response, expectedInteractionId);
+      if (redirectTo !== undefined) {
+        return { kind: 'answered', redirectTo };
+      }
+    }
+    const allowsSkinVerification = await this.allowsSkinVerification(interaction);
+    const allowsOnlineVerification = permitsAuthenticationContext(
+      interaction.acrValues,
+      MINECRAFT_ONLINE_MODE_ACR,
+    );
+    const allowsMicrosoftVerification =
+      this.microsoftVerificationEnabled &&
+      permitsAuthenticationContext(interaction.acrValues, MICROSOFT_OAUTH_ACR);
+    if (!allowsSkinVerification && !allowsOnlineVerification && !allowsMicrosoftVerification) {
+      throw new OAuthInteractionStateError(
+        'The authorization request permits no available authentication method',
+      );
+    }
     // A resolved verification waits for an explicit confirm/not-you decision
     // instead of completing automatically.
-    const status = await this.verification.getStatus(interaction.interactionId);
     if (status.status === 'verified') {
       return {
         clientId: interaction.clientId,
         interactionId: interaction.interactionId,
         kind: 'login',
-        ...destination,
+        redirectHost,
         scope: interaction.scope,
         verifiedPlayer: status.player,
         ...(status.requiresConfirmCode === true ? { requiresConfirmCode: true } : {}),
@@ -152,20 +193,12 @@ export class OAuthInteractionService {
         ? undefined
         : await this.allocateVerification(interaction);
     const skinChallenge = await this.readSkinChallenge(interaction.interactionId);
-    const allowsSkinVerification = await this.allowsSkinVerification(interaction);
-    const allowsOnlineVerification = permitsAuthenticationContext(
-      interaction.acrValues,
-      MINECRAFT_ONLINE_MODE_ACR,
-    );
-    const allowsMicrosoftVerification =
-      this.microsoftVerificationEnabled &&
-      permitsAuthenticationContext(interaction.acrValues, MICROSOFT_OAUTH_ACR);
     return {
       clientId: interaction.clientId,
       ...(allowsOnlineVerification && code !== undefined ? { code } : {}),
       interactionId: interaction.interactionId,
       kind: 'login',
-      ...destination,
+      redirectHost,
       scope: interaction.scope,
       ...(skinChallenge === undefined ? {} : { skinChallenge }),
       allowsSkinVerification,
@@ -238,9 +271,14 @@ export class OAuthInteractionService {
       );
     }
     await this.allocateVerification(interaction);
-    return toSkinInteractionChallenge(
-      await this.skinVerification.start(interaction.interactionId, username),
+    const challenge = await this.skinVerification.start(interaction.interactionId, username);
+    // The code on the page may be almost used up. The marker can only resolve a pending
+    // record, so that record has to last long enough to change a skin.
+    await this.verification.renew(
+      interaction.interactionId,
+      await this.resolveClientName(interaction.clientId),
     );
+    return toSkinInteractionChallenge(challenge);
   }
 
   public async lookupSkin(
@@ -276,6 +314,23 @@ export class OAuthInteractionService {
     return await this.skinVerification?.getChallenge(interaction.interactionId);
   }
 
+  /**
+   * Drops the challenge so another username can be entered. The verification record is left
+   * alone, so an identity that already resolved can only be rejected through `resetVerification`.
+   */
+  public async discardSkin(
+    request: IncomingMessage,
+    response: ServerResponse,
+    expectedInteractionId?: string,
+  ): Promise<void> {
+    const { context: interaction } = await this.requireLoginInteraction(
+      request,
+      response,
+      expectedInteractionId,
+    );
+    await this.skinVerification?.discard(interaction.interactionId);
+  }
+
   public async checkSkin(
     request: IncomingMessage,
     response: ServerResponse,
@@ -301,7 +356,15 @@ export class OAuthInteractionService {
     response: ServerResponse,
     expectedInteractionId?: string,
   ): Promise<OAuthInteractionAbortion> {
-    await this.requireActiveInteraction(request, response, expectedInteractionId);
+    const { context: interaction } = await this.requireActiveInteraction(
+      request,
+      response,
+      expectedInteractionId,
+    );
+    if (interaction.promptName === 'login') {
+      // Nothing may continue with an identity after the player cancelled.
+      await this.verification.reset(interaction.interactionId);
+    }
     const redirectTo = await this.gateway.abort(request, response);
     return { redirectTo };
   }
@@ -311,17 +374,13 @@ export class OAuthInteractionService {
     response: ServerResponse,
     expectedInteractionId?: string,
   ): Promise<OAuthInteractionAbortion> {
-    const { context: interaction } = await this.requireActiveInteraction(
-      request,
-      response,
-      expectedInteractionId,
-    );
-    if (interaction.promptName !== 'consent' || this.gateway.switchAccount === undefined) {
-      throw new OAuthInteractionStateError(
-        'The account switch is not available for this interaction',
-      );
+    if (this.gateway.switchAccount === undefined) {
+      throw new OAuthInteractionStateError('The account switch is not supported');
     }
-    return { redirectTo: await this.gateway.switchAccount(request, response) };
+    // The gateway checks the interaction itself, because a second click finds no session.
+    return {
+      redirectTo: await this.gateway.switchAccount(request, response, expectedInteractionId),
+    };
   }
 
   // Rejecting the verified identity discards the resolved record and
@@ -377,6 +436,9 @@ export class OAuthInteractionService {
       if (this.gateway.persistConsent === undefined) {
         throw new OAuthInteractionStateError('The OIDC consent interaction is not supported');
       }
+      if (interaction.answeredUrl !== undefined) {
+        return { status: 'complete', redirectTo: interaction.answeredUrl };
+      }
       return {
         status: 'complete',
         redirectTo: await this.gateway.persistConsent(request, response, interaction.interactionId),
@@ -385,30 +447,38 @@ export class OAuthInteractionService {
     if (interaction.promptName !== 'login') {
       throw new OAuthInteractionStateError('The OIDC interaction prompt is not supported');
     }
-    const outcome = await this.verification.claimVerified(
-      interaction.interactionId,
-      confirmationCode,
-    );
-    if (outcome.status !== 'claimed') {
-      if (outcome.status === 'code_mismatch') {
-        return { status: 'code_mismatch' };
+    const outcome = await this.claimVerified(interaction.interactionId, confirmationCode);
+    switch (outcome.status) {
+      case 'claimed':
+        break;
+      case 'finalized': {
+        // The same page was submitted twice. The first submit stored the result, and this
+        // browser may never have seen its answer.
+        const redirectTo = await this.readAnsweredUrl(request, response, expectedInteractionId);
+        return redirectTo === undefined
+          ? { status: 'expired' }
+          : { status: 'complete', redirectTo };
       }
-      // Exhausted guesses deleted the record, so the interaction is finished.
-      if (outcome.status === 'attempts_exhausted') {
-        return { status: 'expired' };
+      case 'finalizing':
+        return { status: 'pending' };
+      case 'unavailable': {
+        const status = await this.verification.getStatus(interaction.interactionId);
+        // Only the page of a verified player can be submitted, so an unused code means that the
+        // identity on that page was dropped and the sign-in started over.
+        const startedOver = status.status === 'pending' && status.code !== null;
+        return { status: status.status === 'expired' || startedOver ? 'expired' : 'pending' };
       }
-      const status = await this.verification.getStatus(interaction.interactionId);
-      return { status: status.status === 'expired' ? 'expired' : 'pending' };
+      case 'attempts_exhausted':
+      case 'code_mismatch':
+        // Exhausted guesses deleted the record, so the player has to verify again.
+        return { status: outcome.status };
     }
     const claim = outcome.claim;
 
     let redirectTo: string;
     try {
-      if (
-        claim.method === 'minecraft_profile_skin' &&
-        !(await this.clientAcceptsSkin(interaction.clientId))
-      ) {
-        throw new OAuthInteractionStateError('Skin verification is no longer available');
+      if (claim.method === 'minecraft_profile_skin') {
+        await this.requireSkinAccepted(interaction.clientId);
       }
       redirectTo = await this.gateway.persistVerifiedResult(
         request,
@@ -419,7 +489,11 @@ export class OAuthInteractionService {
         claim.method,
       );
     } catch (error: unknown) {
-      await this.releaseFailedFinalization(claim);
+      const outdated = error instanceof OAuthInteractionIdentityError;
+      await this.endFailedFinalization(claim, outdated);
+      if (outdated) {
+        return { status: 'expired' };
+      }
       throw error;
     }
 
@@ -438,6 +512,39 @@ export class OAuthInteractionService {
     }
 
     return { status: 'complete', redirectTo };
+  }
+
+  // One request owns the claim. A second submit that arrives meanwhile waits for its outcome:
+  // either the stored result, or the released claim when storing it failed.
+  private async claimVerified(
+    interactionId: string,
+    confirmationCode: string | undefined,
+  ): Promise<VerifiedClaimResult> {
+    let outcome = await this.verification.claimVerified(interactionId, confirmationCode);
+    for (
+      let checks = 0;
+      outcome.status === 'finalizing' && checks < FINALIZATION_CHECKS;
+      checks += 1
+    ) {
+      await delay(FINALIZATION_CHECK_INTERVAL_MS);
+      outcome = await this.verification.claimVerified(interactionId, confirmationCode);
+    }
+    return outcome;
+  }
+
+  // Read again on purpose: the result was stored before the record said so, but maybe after
+  // this request first looked at the interaction.
+  private async readAnsweredUrl(
+    request: IncomingMessage,
+    response: ServerResponse,
+    expectedInteractionId: string | undefined,
+  ): Promise<string | undefined> {
+    const { context: interaction } = await this.requireActiveInteraction(
+      request,
+      response,
+      expectedInteractionId,
+    );
+    return interaction.answeredUrl;
   }
 
   private async requireActiveInteraction(
@@ -527,9 +634,27 @@ export class OAuthInteractionService {
     return (await this.findClient(clientId))?.skinVerificationEnabled === true;
   }
 
-  private async releaseFailedFinalization(claim: VerificationFinalizationClaim): Promise<void> {
+  // An unknown client is no withdrawn opt-in: its lookup may have failed and work the next time.
+  private async requireSkinAccepted(clientId: string): Promise<void> {
+    const client = await this.findClient(clientId);
+    if (client === undefined) {
+      throw new OAuthInteractionStateError('The client behind a skin verification is unknown');
+    }
+    if (client.skinVerificationEnabled !== true) {
+      throw new OAuthInteractionIdentityError('The client no longer accepts skin verification');
+    }
+  }
+
+  /** Gives the identity back for another try, or drops it when no try can work. */
+  private async endFailedFinalization(
+    claim: VerificationFinalizationClaim,
+    outdated: boolean,
+  ): Promise<void> {
     try {
-      if (!(await this.verification.releaseFinalization(claim))) {
+      const ended = outdated
+        ? await this.verification.discardFinalization(claim)
+        : await this.verification.releaseFinalization(claim);
+      if (!ended) {
         this.logger.error(
           { errorKind: 'VerificationFinalizationClaimLost' },
           'Failed OIDC interaction claim could not be released',
@@ -544,11 +669,13 @@ export class OAuthInteractionService {
   }
 }
 
-// Native clients redirect to a custom scheme with no host, so the scheme identifies them.
-function redirectHostOf(interaction: OAuthInteractionContext): string | undefined {
+// Every sign-in page names the destination, so a request without one is refused instead of
+// shown without that line. Native clients redirect to a custom scheme with no host, so the
+// scheme identifies them.
+function redirectHostOf(interaction: OAuthInteractionContext): string {
   const target = interaction.redirectUri === undefined ? null : URL.parse(interaction.redirectUri);
   if (target === null) {
-    return undefined;
+    throw new OAuthInteractionStateError('The OIDC interaction has no readable redirect URI');
   }
   return target.host.length > 0 ? target.host : target.protocol.replace(/:$/u, '');
 }
@@ -557,7 +684,7 @@ function toSkinInteractionChallenge(
   challenge: SkinVerificationChallenge,
 ): SkinInteractionChallenge {
   return {
-    height: challenge.height,
+    hasOriginalSkin: challenge.originalBody !== undefined,
     model: challenge.model,
     username: challenge.username,
   };

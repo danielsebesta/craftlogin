@@ -10,7 +10,15 @@ export interface CurrentUserLookup {
   findCurrentUser(uuid: string): Promise<CurrentUser | undefined>;
 }
 
-export class PrismaCurrentUserLookup implements CurrentUserLookup {
+export interface StoredUsernameLookup {
+  /**
+   * Names for a list, by UUID. They come from storage in one query, because a Mojang request
+   * for every row would exhaust the shared allowance. Unknown UUIDs are left out.
+   */
+  findStoredUsernames(uuids: readonly string[]): Promise<ReadonlyMap<string, string>>;
+}
+
+export class PrismaCurrentUserLookup implements CurrentUserLookup, StoredUsernameLookup {
   public constructor(
     private readonly database: PrismaClient,
     private readonly usernames?: MinecraftUsernameResolver,
@@ -29,5 +37,13 @@ export class PrismaCurrentUserLookup implements CurrentUserLookup {
         ? user.username
         : await this.usernames.resolve(user.uuid, user.username);
     return { username, uuid: user.uuid };
+  }
+
+  public async findStoredUsernames(uuids: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    const users = await this.database.user.findMany({
+      select: { username: true, uuid: true },
+      where: { uuid: { in: [...new Set(uuids)] } },
+    });
+    return new Map(users.map((user): [string, string] => [user.uuid, user.username]));
   }
 }

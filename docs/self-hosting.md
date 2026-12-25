@@ -63,21 +63,72 @@ leave capacity for migrations and operations.
 
 `DEVELOPER_OWNER` optionally pins an operator account that cannot be demoted and is re-granted
 administrator on every boot. Production requires it, when set, to be a UUID: a name can change
-hands. A name stops production startup, and outside production an unresolved name does too.
+hands. A name stops production startup, and outside production an unresolved name does too. The
+account also cannot be blocked, and a grant at boot lifts a block it may have had before.
+
+Without `DEVELOPER_OWNER`, the instance has no administrator until you grant one, and nobody can
+block an account or review an application. Start the containers, then grant the role from the host:
+
+```sh
+docker compose exec app /nodejs/bin/node dist/admin/grant-admin.js <minecraft-name-or-uuid>
+```
+
+The runtime image has neither npm nor the TypeScript sources, so `npm run admin:grant` works only in
+a [development checkout](development.md#developer-console). Both also lift a block on that account.
+
+### Developer registration
+
+Registration is open. Any player who signs in to `/developers` by joining the server or with
+Microsoft becomes a developer and can create applications at once. A skin sign-in does not open the
+console. There is no setting that closes registration. To keep an instance private, restrict
+`/developers` at your reverse proxy. Registration through `/api/apps` needs a console session, so
+that covers it too.
+
+What keeps it under control:
+
+- A developer can own 25 applications. Administrators have no limit.
+- One address can send 20 registration requests per hour in the console, and five to `/api/apps`.
+- Only administrators can use "CraftLogin" in an application name. Names that look like "Developer
+  Console" are rejected for everyone. So are web addresses, emoji and other symbols, and words that
+  mix alphabets. Different words may use different alphabets, and Latin letters may stand inside
+  Chinese, Japanese or Korean words.
+- Administrators can block and unblock a developer under `/developers/admin/developers`. A block
+  ends that developer's console sessions, stops all of their applications and prevents new ones. It
+  also removes the developer's verified mark and an administrator role. Unblocking restores the
+  applications, but not the mark or the role.
+- A block stays when the player deletes the CraftLogin account, and so do that player's
+  applications. An account can also be blocked by UUID before it has ever signed in.
+- When any other developer deletes the account, the applications without the verified badge are
+  deleted too. Verified ones keep running without an owner. The configured owner and the last
+  administrator keep their role and their applications.
+- A player can have 20 console sessions. A new sign-in ends the oldest one.
+- One address can send 300 requests per minute to the console and `/api/apps` together.
+- Verification stays a manual decision by an administrator. It is a badge on the sign-in page and
+  never a permission. Requests wait under `/developers/admin/reviews`.
+
+The [security runbook](security-runbook.md#phishing-application) describes what to do about a
+malicious application.
+
+### First-party applications
+
+Every start creates or repairs two public clients: `cl_developer_console` for the Developer Console
+and `cl_account` for the sign-in on `/account`. Both use the standard authorization flow. They
+cannot be edited, deleted or given a secret, they never accept a skin sign-in, and a block does not
+stop them.
 
 ## Capacity and overload
 
 Token/PAR/introspection/revocation share 6,000 admitted requests/minute across replicas and a
 1,200/minute source-address limit; rejected source traffic does not drain the shared allowance.
-Authorization and public OIDC routes have independent 2,400/minute source limits. Polling is limited
-per interaction and source address, with a coarse 30,000/minute source ceiling, so users behind one
-NAT do not share a 120/minute bucket. Argon2 runs at most four jobs with 32 waiting per process, and
-one address may hold at most 16 of those places; overload answers `503 temporarily_unavailable`.
-Avatar rendering runs two jobs with 32 waiting; at most 256 distinct avatar requests are in flight.
-Public upstream requests are deduplicated, bounded to eight active and 32 waiting per
-provider/client, size limited, and use short backoff on failure. Redirects are rejected, including
-for the intentionally HTTP-only OptiFine provider. These are admission limits, not measured
-production throughput guarantees.
+Authorization has a 1,200/minute source limit, sign-out 120/minute, and the public OIDC routes
+2,400/minute. Polling is limited per interaction and source address, with a coarse 30,000/minute
+source ceiling, so users behind one NAT do not share a 120/minute bucket. Argon2 runs at most four
+jobs with 32 waiting per process, and one address may hold at most 16 of those places; overload
+answers `503 temporarily_unavailable`. Avatar rendering runs two jobs with 64 waiting; at most 256
+distinct avatar requests are in flight. Public upstream requests are deduplicated, bounded to eight
+active and 64 waiting per provider/client, size limited, and use short backoff on failure. Redirects
+are rejected, including for the intentionally HTTP-only OptiFine provider. These are admission
+limits, not measured production throughput guarantees.
 
 Before sizing for 500–800 simultaneous users, run a staging test with warm and cold image caches,
 shared-NAT polling, login bursts, refresh rotation, revocation and unavailable upstreams. Record
@@ -86,12 +137,49 @@ waits. Include sustained traffic for at least 15 minutes and verify recovery aft
 regressions cover 800 simultaneous polling interactions and bounded work admission; they do not
 measure end-to-end production capacity or Microsoft/Mojang quotas.
 
-Avatar, skin and profile routes share 300 requests/minute per source address, besides their own
-limits. Anonymous lookups send Mojang at most 300 requests/minute per process and origin. Skin
-verification uses a separate client, so that traffic cannot put it into a cooldown. Mojang still
-sees one source address for both.
+Avatar, skin and profile routes share 510 requests/minute per source address, besides their own
+limits. Small faces (`size=32`) may use all of it, which is enough for ten pages of an administrator
+list; larger faces are limited to 60. Cached pictures cost no upstream request. Anonymous lookups
+send Mojang at most 300 requests/minute per process and origin. Skin verification uses a separate
+client, so that traffic cannot put it into a cooldown. Mojang still sees one source address for
+both.
+
+### Sign-in lifetimes
+
+A sign-in request lives for 10 minutes and the verification code in it for 5. A player whose code
+ran out can take a new one on the same page. After the join, the player has up to 5 minutes to
+continue, within the same 10 minutes.
 
 ## Upgrade notes
+
+### Open registration (2026-12-25)
+
+Apply `20261225090000_developer_block` (additive). Purge the cache of your CDN or reverse proxy
+right after this upgrade: public pages may be cached for up to 5 minutes, and an old page looks
+broken with the new stylesheets. Things that change:
+
+- Any player can become a developer. Before, an administrator had to grant access. Existing
+  developers, roles, applications and badges stay as they are. A developer who already owns more
+  than 25 applications keeps them but cannot create another one.
+- Administrators no longer remove a developer. They block and unblock instead.
+- Deleting an account now deletes the player's applications, except verified ones. Before, all of
+  them stayed without an owner.
+- A player keeps the 20 newest console sessions. Older ones end at the next sign-in or when the
+  player opens the session list.
+- Browsers get an error page instead of JSON on page addresses. Scripts, `/api` and `/oauth2` still
+  get JSON.
+- New application names use letters, digits, spaces and simple punctuation, with one alphabet in
+  each word, and no web address. New redirect lists have at most 8 KB in total. Existing names and
+  lists stay valid until they are changed.
+- `GET /api/apps` returns only the caller's own applications, for administrators too.
+  `POST /api/apps` can answer `409` with the code `app_limit_reached`.
+- `/account` has its own sign-in through the new first-party client `cl_account`.
+- A sign-in request now lives for 10 minutes instead of 5. The authorization limit per source
+  address is 1,200 requests/minute instead of 2,400 to keep the same bound on Redis memory.
+- Sign-out parameters are limited now: `state` to 1,024 characters, `id_token_hint` to 8,192 and the
+  others to 2,048. Longer ones get `400 invalid_request`.
+- Stop old replicas before you rely on a block. An old replica does not read it and keeps signing
+  players in to the blocked developer's applications.
 
 ### Security migration (2026-12-24)
 

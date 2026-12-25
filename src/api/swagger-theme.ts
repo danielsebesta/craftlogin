@@ -162,8 +162,26 @@ body {
   color: var(--text);
 }
 
+/* The icons are filled with the text color of their button. */
 .swagger-ui .btn.authorize svg {
-  fill: var(--control-ink);
+  color: var(--control-ink);
+}
+
+.swagger-ui .authorization__btn,
+.swagger-ui .expand-methods,
+.swagger-ui .expand-operation,
+.swagger-ui .opblock-control-arrow {
+  color: var(--muted);
+}
+
+.swagger-ui .authorization__btn .unlocked {
+  opacity: 1;
+}
+
+/* These tables are wider than a phone, so they scroll instead of the page. */
+.swagger-ui .responses-inner,
+.swagger-ui .table-container {
+  overflow-x: auto;
 }
 
 .swagger-ui .btn,

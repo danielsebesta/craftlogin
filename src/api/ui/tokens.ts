@@ -2,8 +2,8 @@ export const uiTokenStyles = `
 :root {
   color-scheme: dark;
   --bg: oklch(0.16 0.008 150);
-  --surface: oklch(0.2 0.01 150);
-  --line: oklch(0.32 0.012 150);
+  --surface: oklch(0.225 0.012 150);
+  --line: oklch(0.38 0.013 150);
   --line-strong: oklch(0.55 0.014 150);
   --text: oklch(0.94 0.005 150);
   --muted: oklch(0.74 0.01 150);
@@ -15,8 +15,8 @@ export const uiTokenStyles = `
   --danger: oklch(0.72 0.15 25);
   --danger-strong: oklch(0.82 0.13 25);
   --focus: oklch(0.9 0.12 128);
-  --font-sans: "Pixeloid Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Pixeloid Mono", ui-monospace, "SFMono-Regular", monospace;
+  --font-sans: "CraftLogin Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "CraftLogin Mono", ui-monospace, "SFMono-Regular", monospace;
   --s1: 0.25rem;
   --s2: 0.5rem;
   --s3: 0.75rem;
@@ -38,7 +38,7 @@ export const uiTokenStyles = `
   --container: 72rem;
   --page-width: var(--container);
   --reading-width: 44rem;
-  --auth-width: 42rem;
+  --auth-width: 30rem;
   --gutter: var(--s4);
   --panel-padding: var(--s5);
   --control-height: 2.75rem;

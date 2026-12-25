@@ -17,6 +17,10 @@ import {
 const VERIFICATION_TTL_MS = 5 * 60 * 1_000;
 const PROCESSING_TTL_MS = 60 * 1_000;
 const RESOLVED_TTL_MS = 5 * 60 * 1_000;
+// Holds no identity, only the fact that the player confirmed one.
+const FINALIZED_TTL_MS = 5 * 60 * 1_000;
+// Enough to finish the skin method. A code with less time left is replaced instead.
+const MINIMUM_KEPT_CODE_MS = 2 * 60 * 1_000;
 const MAX_CODE_ALLOCATION_ATTEMPTS = 12;
 const MAX_CONFIRMATION_ATTEMPTS = 10;
 const MAX_CLIENT_NAME_LENGTH = 128;
@@ -26,9 +30,11 @@ const scriptBooleanSchema = z.union([z.literal(0), z.literal(1)]);
 const claimResultSchema = z.union([z.literal(0), z.tuple([z.literal(1), z.string()])]);
 const keyIdSchema = z.string().regex(KEY_ID_PATTERN);
 const verifiedClaimResultSchema = z.union([
-  z.tuple([z.union([z.literal(0), z.literal(2), z.literal(3)])]),
   z.tuple([
-    z.literal(1),
+    z.enum(['attempts_exhausted', 'code_mismatch', 'finalized', 'finalizing', 'unavailable']),
+  ]),
+  z.tuple([
+    z.literal('claimed'),
     authenticatedMinecraftPlayerSchema.shape.uuid,
     authenticatedMinecraftPlayerSchema.shape.username,
     z.iso.datetime({ offset: true }),
@@ -60,12 +66,18 @@ const storedStateSchema = z.discriminatedUnion('status', [
     method: verificationMethodSchema.optional(),
     confirmCode: z.string().optional(),
   }),
+  z.object({
+    status: z.literal('finalized'),
+  }),
 ]);
 
 // The client display name rides along on the record so the in-game kick can
 // name the application being signed into; a silent proxy cannot erase that
 // warning because it cannot read the encrypted channel it travels on.
 const CREATE_PENDING_SCRIPT = `
+if redis.call('HGET', KEYS[2], 'status') == 'finalized' then
+  redis.call('DEL', KEYS[2])
+end
 if redis.call('EXISTS', KEYS[2]) == 1 then
   return 2
 end
@@ -211,13 +223,17 @@ return 1
 // proxy never sees it. Wrong guesses count toward a bound that discards the
 // resolution entirely, so grinding forces a fresh verification.
 const CLAIM_VERIFIED_SCRIPT = `
-if redis.call('HGET', KEYS[1], 'status') ~= 'verified' then
-  return { 0 }
+local status = redis.call('HGET', KEYS[1], 'status')
+if status == 'finalizing' or status == 'finalized' then
+  return { status }
+end
+if status ~= 'verified' then
+  return { 'unavailable' }
 end
 local remainingTtl = redis.call('PTTL', KEYS[1])
 if remainingTtl <= 0 then
   redis.call('DEL', KEYS[1])
-  return { 0 }
+  return { 'unavailable' }
 end
 local confirmCode = redis.call('HGET', KEYS[1], 'confirmCode')
 if confirmCode ~= false and confirmCode ~= ARGV[2] then
@@ -225,10 +241,10 @@ if confirmCode ~= false and confirmCode ~= ARGV[2] then
   attempts = attempts + 1
   if attempts >= tonumber(ARGV[3]) then
     redis.call('DEL', KEYS[1])
-    return { 3 }
+    return { 'attempts_exhausted' }
   end
   redis.call('HSET', KEYS[1], 'confirmAttempts', attempts)
-  return { 2 }
+  return { 'code_mismatch' }
 end
 local userUuid = redis.call('HGET', KEYS[1], 'userUuid')
 local username = redis.call('HGET', KEYS[1], 'username')
@@ -238,23 +254,47 @@ if method == false then
   method = 'minecraft_online_mode'
 end
 if userUuid == false or username == false or resolvedAt == false then
-  return { 0 }
+  return { 'unavailable' }
 end
 redis.call('HSET', KEYS[1], 'status', 'finalizing', 'finishClaimId', ARGV[1])
-return { 1, userUuid, username, resolvedAt, method }
+return { 'claimed', userUuid, username, resolvedAt, method }
 `;
 
 // "Not you" discards a verified identity: the whole record is deleted so the
 // interaction falls back to a fresh pending allocation with a new code. The
 // claim already removed the code key, so only the interaction key goes away.
+// A finalization claim wins over the rejection, but the mark it leaves stops every
+// later submit from repeating what that claim stored.
 const RESET_VERIFIED_SCRIPT = `
-if redis.call('HGET', KEYS[1], 'status') ~= 'verified' then
+local status = redis.call('HGET', KEYS[1], 'status')
+if status == 'finalizing' then
+  redis.call('HSET', KEYS[1], 'rejected', '1')
+end
+if status ~= 'verified' and status ~= 'finalized' then
   return 0
 end
 redis.call('DEL', KEYS[1])
 return 1
 `;
 
+// Only a code nobody has used yet can be replaced, so this never touches a claimed,
+// verified or finalizing record. A code that still lives long enough stays: the player
+// may have copied its address into the game already.
+const DISCARD_PENDING_SCRIPT = `
+if redis.call('HGET', KEYS[1], 'status') ~= 'pending' or
+   redis.call('PTTL', KEYS[1]) >= tonumber(ARGV[3]) then
+  return 0
+end
+local code = redis.call('HGET', KEYS[1], 'code')
+if code ~= false and redis.call('GET', ARGV[2] .. code) == ARGV[1] then
+  redis.call('DEL', ARGV[2] .. code)
+end
+redis.call('DEL', KEYS[1])
+return 1
+`;
+
+// The identity goes away and only the state stays, so a second submit of the same page
+// can tell a finished sign-in from one that ran out of time.
 const COMPLETE_FINALIZATION_SCRIPT = `
 if redis.call('HGET', KEYS[1], 'status') ~= 'finalizing' then
   return 0
@@ -262,7 +302,12 @@ end
 if redis.call('HGET', KEYS[1], 'finishClaimId') ~= ARGV[1] then
   return 0
 end
+local rejected = redis.call('HEXISTS', KEYS[1], 'rejected') == 1
 redis.call('DEL', KEYS[1])
+if not rejected then
+  redis.call('HSET', KEYS[1], 'status', 'finalized')
+  redis.call('PEXPIRE', KEYS[1], ARGV[2])
+end
 return 1
 `;
 
@@ -272,6 +317,10 @@ if redis.call('HGET', KEYS[1], 'status') ~= 'finalizing' then
 end
 if redis.call('HGET', KEYS[1], 'finishClaimId') ~= ARGV[1] then
   return 0
+end
+if ARGV[2] == 'discard' or redis.call('HEXISTS', KEYS[1], 'rejected') == 1 then
+  redis.call('DEL', KEYS[1])
+  return 1
 end
 redis.call('HSET', KEYS[1], 'status', 'verified')
 redis.call('HDEL', KEYS[1], 'finishClaimId')
@@ -298,7 +347,14 @@ export interface VerificationFinalizationClaim {
 export type VerifiedClaimResult =
   | { readonly status: 'claimed'; readonly claim: VerificationFinalizationClaim }
   | {
-      readonly status: 'attempts_exhausted' | 'code_mismatch' | 'unavailable';
+      readonly status:
+        | 'attempts_exhausted'
+        | 'code_mismatch'
+        /** The same identity was confirmed before, and nobody rejected it since. */
+        | 'finalized'
+        /** Another request holds the claim right now. */
+        | 'finalizing'
+        | 'unavailable';
     };
 
 export class VerificationStateError extends Error {
@@ -353,6 +409,23 @@ export class RedisVerificationStore {
     }
 
     throw new VerificationStateError('A unique verification code could not be allocated');
+  }
+
+  /** Replaces an unused code that is about to run out with one that has its whole lifetime left. */
+  public async renew(interactionIdInput: string, clientLabel?: string): Promise<string> {
+    const interactionId = interactionIdSchema.parse(interactionIdInput);
+    const keyId = this.interactionKeyId(interactionId);
+    scriptBooleanSchema.parse(
+      await this.redis.eval(
+        DISCARD_PENDING_SCRIPT,
+        1,
+        this.interactionKey(keyId),
+        keyId,
+        `${this.keyPrefix}:code:`,
+        MINIMUM_KEPT_CODE_MS,
+      ),
+    );
+    return await this.allocate(interactionId, clientLabel);
   }
 
   public async hasPendingCode(codeInput: string): Promise<boolean> {
@@ -513,11 +586,7 @@ export class RedisVerificationStore {
     );
 
     if (result.length === 1) {
-      const marker = result[0];
-      return {
-        status:
-          marker === 2 ? 'code_mismatch' : marker === 3 ? 'attempts_exhausted' : 'unavailable',
-      };
+      return { status: result[0] };
     }
 
     const [, uuid, username, resolvedAt, method] = result;
@@ -535,14 +604,39 @@ export class RedisVerificationStore {
 
   public async completeFinalization(claim: VerificationFinalizationClaim): Promise<boolean> {
     const result = scriptBooleanSchema.parse(
-      await this.redis.eval(COMPLETE_FINALIZATION_SCRIPT, 1, claim.interactionKey, claim.claimId),
+      await this.redis.eval(
+        COMPLETE_FINALIZATION_SCRIPT,
+        1,
+        claim.interactionKey,
+        claim.claimId,
+        FINALIZED_TTL_MS,
+      ),
     );
     return result === 1;
   }
 
+  /** Gives a verified identity back, so the player can confirm it again. */
   public async releaseFinalization(claim: VerificationFinalizationClaim): Promise<boolean> {
+    return await this.endFinalization(claim, 'keep');
+  }
+
+  /** Drops an identity that can never be stored, so the player gets a new code. */
+  public async discardFinalization(claim: VerificationFinalizationClaim): Promise<boolean> {
+    return await this.endFinalization(claim, 'discard');
+  }
+
+  private async endFinalization(
+    claim: VerificationFinalizationClaim,
+    outcome: 'discard' | 'keep',
+  ): Promise<boolean> {
     const result = scriptBooleanSchema.parse(
-      await this.redis.eval(RELEASE_FINALIZATION_SCRIPT, 1, claim.interactionKey, claim.claimId),
+      await this.redis.eval(
+        RELEASE_FINALIZATION_SCRIPT,
+        1,
+        claim.interactionKey,
+        claim.claimId,
+        outcome,
+      ),
     );
     return result === 1;
   }
@@ -576,6 +670,9 @@ export class RedisVerificationStore {
     }
     if (parsed.data.status === 'processing') {
       return { status: 'pending', code: null };
+    }
+    if (parsed.data.status === 'finalized') {
+      return { status: 'expired', finalized: true };
     }
 
     return {

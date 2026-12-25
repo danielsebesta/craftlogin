@@ -8,6 +8,8 @@ import { english } from '../locales/en.js';
 import { sessionPastAbsoluteLifetime, SESSION_ABSOLUTE_TTL_SECONDS } from './session-security.js';
 
 const CLOCK_TOLERANCE_SECONDS = 15;
+// Long enough for a second click or a reload of the deletion form.
+const DELETED_SESSION_TTL_SECONDS = 5 * 60;
 const MODEL_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]{0,63}$/u;
 const GRANTABLE_MODELS = new Set([
   'AccessToken',
@@ -146,8 +148,8 @@ redis.call('DEL', KEYS[1])
 return 1
 `;
 
-// These records are created by unauthenticated requests. Session records are not
-// listed because they legitimately grow with the clients a player signs in to.
+// These records are created by unauthenticated requests. A Session joins them while it has
+// no account; afterwards it legitimately grows with the clients a player signs in to.
 const ANONYMOUS_MODELS: ReadonlySet<string> = new Set([
   'Interaction',
   'PushedAuthorizationRequest',
@@ -211,7 +213,8 @@ export class RedisOidcAdapter implements Adapter {
 
     const serialized = JSON.stringify(envelope);
     if (
-      ANONYMOUS_MODELS.has(this.model) &&
+      (ANONYMOUS_MODELS.has(this.model) ||
+        (this.model === 'Session' && payload.accountId === undefined)) &&
       Buffer.byteLength(serialized, 'utf8') > ANONYMOUS_ENVELOPE_MAX_BYTES
     ) {
       throw new errors.InvalidRequest(english.api.oauthRequestTooLarge);
@@ -275,6 +278,23 @@ export class RedisOidcAdapter implements Adapter {
       Math.floor(Date.now() / 1000),
       SESSION_ABSOLUTE_TTL_SECONDS,
     );
+  }
+
+  /**
+   * Notes that the account behind this session was deleted, so a repeated deletion can say so.
+   * The note holds nothing but the hash of the session ID.
+   */
+  public async rememberDeletedAccount(sessionId: string): Promise<void> {
+    await this.redis.eval(
+      "redis.call('SET', KEYS[1], '1', 'EX', ARGV[1]); return 1",
+      1,
+      this.indexKey('session-deleted', sessionId),
+      DELETED_SESSION_TTL_SECONDS,
+    );
+  }
+
+  public async endedByAccountDeletion(sessionId: string): Promise<boolean> {
+    return (await this.redis.get(this.indexKey('session-deleted', sessionId))) !== null;
   }
 
   private async sessionInvalidated(payload: AdapterPayload): Promise<boolean> {

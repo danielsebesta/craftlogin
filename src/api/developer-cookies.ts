@@ -3,9 +3,10 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 export const CONSOLE_OAUTH_COOKIE = '__Secure-craftlogin_console_oauth';
+export const ACCOUNT_OAUTH_COOKIE = '__Secure-craftlogin_account_oauth';
 export const DEVELOPER_SESSION_COOKIE = '__Host-craftlogin_developer_session';
 
-export interface ConsoleOAuthTransaction {
+export interface OAuthTransaction {
   readonly state: string;
   readonly verifier: string;
 }
@@ -27,23 +28,62 @@ export function readSignedCookie(request: FastifyRequest, name: string): string 
   return result.valid ? result.value : undefined;
 }
 
-export function setConsoleOAuthCookie(
+// A sign-in page stays open for 10 minutes, so the transaction has to live a little longer.
+const TRANSACTION_MAX_AGE_SECONDS = 15 * 60;
+
+const transactionSchema = z.object({ state: z.string(), verifier: z.string() });
+
+interface TransactionCookie {
+  readonly name: string;
+  readonly path: string;
+}
+
+// Each first-party client has its own cookie on its own path, so two sign-ins that run at
+// the same time cannot overwrite each other or answer the other one's callback.
+const CONSOLE_TRANSACTION: TransactionCookie = { name: CONSOLE_OAUTH_COOKIE, path: '/developers' };
+const ACCOUNT_TRANSACTION: TransactionCookie = { name: ACCOUNT_OAUTH_COOKIE, path: '/account' };
+
+export function setConsoleOAuthCookie(reply: FastifyReply, transaction: OAuthTransaction): void {
+  setTransactionCookie(reply, CONSOLE_TRANSACTION, transaction);
+}
+
+export function readConsoleOAuthCookie(request: FastifyRequest): OAuthTransaction | undefined {
+  return readTransactionCookie(request, CONSOLE_TRANSACTION);
+}
+
+export function clearConsoleOAuthCookie(reply: FastifyReply): void {
+  clearTransactionCookie(reply, CONSOLE_TRANSACTION);
+}
+
+export function setAccountOAuthCookie(reply: FastifyReply, transaction: OAuthTransaction): void {
+  setTransactionCookie(reply, ACCOUNT_TRANSACTION, transaction);
+}
+
+export function readAccountOAuthCookie(request: FastifyRequest): OAuthTransaction | undefined {
+  return readTransactionCookie(request, ACCOUNT_TRANSACTION);
+}
+
+export function clearAccountOAuthCookie(reply: FastifyReply): void {
+  clearTransactionCookie(reply, ACCOUNT_TRANSACTION);
+}
+
+function setTransactionCookie(
   reply: FastifyReply,
-  transaction: ConsoleOAuthTransaction,
+  cookie: TransactionCookie,
+  transaction: OAuthTransaction,
 ): void {
-  void reply.setCookie(CONSOLE_OAUTH_COOKIE, JSON.stringify(transaction), {
+  void reply.setCookie(cookie.name, JSON.stringify(transaction), {
     ...BASE_COOKIE_OPTIONS,
-    maxAge: 10 * 60,
-    path: '/developers',
+    maxAge: TRANSACTION_MAX_AGE_SECONDS,
+    path: cookie.path,
   });
 }
 
-const consoleOAuthCookieSchema = z.object({ state: z.string(), verifier: z.string() });
-
-export function readConsoleOAuthCookie(
+function readTransactionCookie(
   request: FastifyRequest,
-): ConsoleOAuthTransaction | undefined {
-  const raw = readSignedCookie(request, CONSOLE_OAUTH_COOKIE);
+  cookie: TransactionCookie,
+): OAuthTransaction | undefined {
+  const raw = readSignedCookie(request, cookie.name);
   if (raw === undefined) {
     return undefined;
   }
@@ -53,14 +93,14 @@ export function readConsoleOAuthCookie(
   } catch {
     return undefined;
   }
-  const result = consoleOAuthCookieSchema.safeParse(parsed);
-  return result.success ? { state: result.data.state, verifier: result.data.verifier } : undefined;
+  const result = transactionSchema.safeParse(parsed);
+  return result.success ? result.data : undefined;
 }
 
-export function clearConsoleOAuthCookie(reply: FastifyReply): void {
-  void reply.clearCookie(CONSOLE_OAUTH_COOKIE, {
+function clearTransactionCookie(reply: FastifyReply, cookie: TransactionCookie): void {
+  void reply.clearCookie(cookie.name, {
     httpOnly: true,
-    path: '/developers',
+    path: cookie.path,
     sameSite: 'lax',
     secure: true,
   });

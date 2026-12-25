@@ -1,56 +1,45 @@
 // Landing-page avatar lookup: retargets showcase images at the entered player.
-// Cards hide themselves on load failure; the status line appears once all fail.
+// A view that fails to load is hidden, and the caption says so once all of them fail.
 export const avatarLookupScript = `
 (() => {
   'use strict';
   const form = document.querySelector('[data-avatar-lookup]');
   if (!(form instanceof HTMLFormElement)) return;
   const input = form.querySelector('input[name="player"]');
-  if (!(input instanceof HTMLInputElement)) return;
+  const caption = form.querySelector('[data-avatar-caption]');
+  if (!(input instanceof HTMLInputElement) || !(caption instanceof HTMLElement)) return;
   const images = [...document.querySelectorAll('[data-avatar-view]')].filter(
     (node) => node instanceof HTMLImageElement,
   );
-  const caption = document.querySelector('[data-avatar-caption]');
-  const status = document.querySelector('[data-avatar-status]');
-  const template =
-    caption instanceof HTMLElement ? caption.dataset.captionTemplate ?? '{player}' : '{player}';
-  const fallback = input.placeholder.trim() === '' ? 'Dastcz' : input.placeholder.trim();
+  let player = input.placeholder;
 
-  const setCardHidden = (image, hidden) => {
+  const settle = (image, failed) => {
     const card = image.closest('li');
-    if (card instanceof HTMLElement) card.hidden = hidden;
-  };
-  const refreshStatus = () => {
-    if (!(status instanceof HTMLElement)) return;
-    const hiddenCount = images.filter((image) => {
-      const card = image.closest('li');
-      return card instanceof HTMLElement && card.hidden;
-    }).length;
-    status.hidden = hiddenCount !== images.length;
+    if (card === null) return;
+    card.hidden = failed;
+    const empty = images.every((node) => node.closest('li')?.hidden === true);
+    const text = empty
+      ? caption.dataset.emptyMessage ?? ''
+      : (caption.dataset.captionTemplate ?? '').replaceAll('{player}', player);
+    // The caption is a live region, so it changes only when there is something new to say.
+    if (caption.textContent !== text) caption.textContent = text;
   };
   images.forEach((image) => {
     image.addEventListener('error', () => {
-      setCardHidden(image, true);
-      refreshStatus();
+      settle(image, true);
     });
     image.addEventListener('load', () => {
-      setCardHidden(image, false);
-      refreshStatus();
+      settle(image, false);
     });
   });
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const player = input.value.trim() === '' ? fallback : input.value.trim();
+    player = input.value.trim() === '' ? input.placeholder : input.value.trim();
     images.forEach((image) => {
-      const view = image.dataset.avatarView;
-      if (view === undefined) return;
-      const next = '/api/avatars/' + encodeURIComponent(player) + '/' + view;
+      const next = '/api/avatars/' + encodeURIComponent(player) + '/' + image.dataset.avatarView;
       if (!image.src.endsWith(next)) image.src = next;
     });
-    if (caption instanceof HTMLElement) {
-      caption.textContent = template.replaceAll('{player}', player);
-    }
   });
 })();
 `;

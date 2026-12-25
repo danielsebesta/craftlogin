@@ -91,6 +91,33 @@ describe('RedisSkinVerificationStore', (): void => {
     expect(await challengeStore.get(interactionId)).toEqual(first);
   });
 
+  it('keeps no backup for a player without an own skin and frees the username on discard', async (): Promise<void> => {
+    const skins = requireStore(store);
+    const id = randomUUID();
+    const base = {
+      body: Buffer.from('marked'),
+      height: 64 as const,
+      markerHash: 'a'.repeat(64),
+      model: 'classic' as const,
+      userUuid: '123e4567-e89b-42d3-a456-426614174000',
+      username: 'PlayerOne',
+    };
+    await skins.create(id, base);
+    await expect(skins.get(id)).resolves.not.toHaveProperty('originalBody');
+
+    await skins.discard(id);
+    await expect(skins.get(id)).resolves.toBeUndefined();
+    await skins.create(id, {
+      ...base,
+      originalBody: Buffer.from('original'),
+      username: 'PlayerTwo',
+    });
+    await expect(skins.get(id)).resolves.toMatchObject({
+      originalBody: Buffer.from('original'),
+      username: 'PlayerTwo',
+    });
+  });
+
   it('deletes a challenge only for its exact claim owner', async (): Promise<void> => {
     const challengeStore = requireStore(store);
     const interactionId = `interaction-${randomUUID()}`;

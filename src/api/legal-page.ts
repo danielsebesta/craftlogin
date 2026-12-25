@@ -1,9 +1,15 @@
 import { english } from '../locales/en.js';
 import { escapeHtml } from './html.js';
-import { renderPageDocument } from './ui/document.js';
+import { renderPageDocument, type PageShare } from './ui/document.js';
+import { renderLinkedText, type TextLink } from './ui/linked-text.js';
 import { siteHeader } from './ui/site-chrome.js';
+import { renderTitleRow } from './ui/title-row.js';
 
 export type LegalPageKind = 'privacy' | 'terms';
+
+export interface LegalPageInput {
+  readonly share?: PageShare;
+}
 
 interface LegalSectionStrings {
   readonly heading: string;
@@ -24,15 +30,23 @@ const LEGAL_PAGES: Record<LegalPageKind, LegalPageStrings> = {
   terms: english.legal.terms,
 };
 
+const LEGAL_LINKS: Readonly<Record<string, TextLink>> = {
+  accountLink: { href: '/account', label: english.legal.accountLinkLabel },
+  contact: {
+    href: `mailto:${english.common.contactAddress}`,
+    label: english.common.contactAddress,
+  },
+};
+
 function renderSection(kind: LegalPageKind, index: number, section: LegalSectionStrings): string {
   const headingId = `${kind}-section-${String(index + 1)}`;
   const blocks: string[] = (section.paragraphs ?? []).map(
-    (paragraph): string => `          <p>${escapeHtml(paragraph)}</p>`,
+    (paragraph): string => `          <p>${renderLinkedText(paragraph, LEGAL_LINKS)}</p>`,
   );
   if (section.items !== undefined && section.items.length > 0) {
     blocks.push(
       `          <ul class="legal-list">\n${section.items
-        .map((item): string => `            <li>${escapeHtml(item)}</li>`)
+        .map((item): string => `            <li>${renderLinkedText(item, LEGAL_LINKS)}</li>`)
         .join('\n')}\n          </ul>`,
     );
   }
@@ -43,18 +57,19 @@ ${blocks.join('\n')}
         </section>`;
 }
 
-export function renderLegalPage(kind: LegalPageKind): string {
+export function renderLegalPage(kind: LegalPageKind, input: LegalPageInput = {}): string {
   const strings = LEGAL_PAGES[kind];
   return renderPageDocument({
-    content: `      <article class="legal-page">
-        <h1>${escapeHtml(strings.title)}</h1>
-        <p class="section-intro">${escapeHtml(strings.intro)}</p>
+    content: `      <article class="legal-page reading">
+        ${renderTitleRow({ heading: strings.title, lead: strings.intro })}
         <p class="legal-updated">${escapeHtml(english.legal.lastUpdated)}</p>
 ${strings.sections.map((section, index): string => renderSection(kind, index, section)).join('\n')}
       </article>`,
     description: strings.description,
     header: siteHeader('/'),
+    layout: 'wide',
     mainClass: 'container section',
+    ...(input.share === undefined ? {} : { share: input.share }),
     stylesheet: '/assets/legal.css',
     title: `${english.landing.navigation.brand} · ${strings.title}`,
   });

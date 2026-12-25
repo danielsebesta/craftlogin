@@ -10,7 +10,7 @@ import { PrismaAppIconStore } from '../developers/app-icon-store.js';
 import { PrismaAppManager } from '../developers/app-management.js';
 import { resolveOwnerProfile } from '../developers/developer-identifier.js';
 import { PrismaDeveloperAccessRepository } from '../developers/developer-repository.js';
-import { ensureConsoleClient } from '../developers/console-client.js';
+import { ensureAccountClient, ensureConsoleClient } from '../developers/console-client.js';
 import { DeveloperSessionService } from '../developers/session-service.js';
 import { RedisDeveloperSessionStore } from '../developers/session-store.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
@@ -96,7 +96,7 @@ async function main(): Promise<void> {
       developerSessionKey,
     );
     const developerAuthentication = new DeveloperRequestAuthenticator(developerSessions);
-    const clients = new PrismaClientDirectory(database);
+    const clients = new PrismaClientDirectory(database, logger);
     const skins = new HttpSkinStore({ cache: mojangCache, logger });
     const verifiedUsers = new PrismaVerifiedUserRepository(database);
     const skinVerification = new SkinVerificationService(
@@ -118,6 +118,7 @@ async function main(): Promise<void> {
       new VerificationResolver(verification, verifiedUsers, verificationPlayers),
     );
     const consoleClient = await ensureConsoleClient(database, environment.oidcIssuer, owner?.uuid);
+    await ensureAccountClient(database, environment.oidcIssuer);
     const oauth = createOAuthRuntime(
       {
         clientNames: clients,

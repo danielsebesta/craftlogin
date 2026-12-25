@@ -7,7 +7,8 @@ import { MICROSOFT_OAUTH_ACR, MINECRAFT_ONLINE_MODE_ACR } from '../oauth/constan
 import type { VerificationMethod } from '../verification/types.js';
 import { CONSOLE_SOURCE_HEADER, signConsoleSource } from './console-exchange-source.js';
 
-// The console can rewrite any client's redirect URIs, so it accepts only methods
+// Both first-party clients sign in through this module. The console can rewrite any client's
+// redirect URIs and the account page can delete the account, so they accept only methods
 // that reach the player directly. A skin marker can be planted through phishing.
 const CONSOLE_ACR_VALUES = `${MINECRAFT_ONLINE_MODE_ACR} ${MICROSOFT_OAUTH_ACR}`;
 const CONSOLE_AUTHENTICATION_METHODS: ReadonlySet<string> = new Set<VerificationMethod>([
@@ -20,6 +21,8 @@ export interface ConsoleOidcEndpoints {
   readonly clientId: string;
   readonly fetchImplementation?: typeof fetch;
   readonly redirectUri: string;
+  /** Defaults to `openid`. */
+  readonly scope?: string;
   readonly tokenEndpoint: string;
   readonly userInfoEndpoint: string;
 }
@@ -63,7 +66,7 @@ export function consoleAuthorizeUrl(
   url.searchParams.set('response_type', 'code');
   url.searchParams.set('client_id', endpoints.clientId);
   url.searchParams.set('redirect_uri', endpoints.redirectUri);
-  url.searchParams.set('scope', 'openid');
+  url.searchParams.set('scope', endpoints.scope ?? 'openid');
   url.searchParams.set('state', state);
   url.searchParams.set('code_challenge', challenge);
   url.searchParams.set('code_challenge_method', 'S256');

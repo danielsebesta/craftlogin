@@ -12,8 +12,14 @@ async function generate(): Promise<void> {
     icons: { findIcon: unavailable },
     accessTokens: { authenticate: unavailable },
     appManager: {
+      countOwned: unavailable,
+      countPendingReview: unavailable,
       decideVerification: unavailable,
+      find: unavailable,
       list: unavailable,
+      listAll: unavailable,
+      listPendingReview: unavailable,
+      listSummaries: unavailable,
       remove: unavailable,
       removeIcon: unavailable,
       resetSecret: unavailable,
@@ -34,7 +40,6 @@ async function generate(): Promise<void> {
     ],
     database: {
       oidcGrant: { updateMany: unavailable, findMany: unavailable },
-      user: { deleteMany: unavailable },
     },
     developerAuthentication: {
       authenticate: unavailable,
@@ -51,11 +56,16 @@ async function generate(): Promise<void> {
       revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
     },
     developers: {
+      block: unavailable,
+      deleteAccount: unavailable,
+      ensure: unavailable,
       find: unavailable,
       grant: unavailable,
       list: unavailable,
-      revoke: unavailable,
+      previewAccountDeletion: unavailable,
+      setRole: unavailable,
       setVerified: unavailable,
+      unblock: unavailable,
     },
     httpPort: 3000,
     interactions: {
@@ -87,7 +97,7 @@ async function generate(): Promise<void> {
     oidcHandler: unavailable,
     readiness: { check: unavailable },
     redis: { eval: unavailable, get: unavailable },
-    users: { findCurrentUser: unavailable },
+    users: { findCurrentUser: unavailable, findStoredUsernames: unavailable },
   });
 
   try {

@@ -7,15 +7,13 @@ export function renderInteractionErrorPage(kind: InteractionErrorKind): string {
   const interaction = english.interaction;
   const heading =
     kind === 'expired' ? interaction.expiredHeading : english.authorizationError.heading;
-  const lead =
-    kind === 'expired' ? english.api.errors.interactionExpired : english.authorizationError.message;
 
   return renderOAuthErrorPage({
     action: { kind: 'back', label: interaction.goBack },
     brand: interaction.brand,
     footer: interaction.footer,
     heading,
-    lead,
+    lead: kind === 'expired' ? interaction.expiredLead : english.authorizationError.message,
     title: heading,
   });
 }

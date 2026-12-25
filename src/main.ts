@@ -19,7 +19,7 @@ import { PrismaAppIconStore } from './developers/app-icon-store.js';
 import { PrismaAppManager } from './developers/app-management.js';
 import { resolveOwnerProfile } from './developers/developer-identifier.js';
 import { PrismaDeveloperAccessRepository } from './developers/developer-repository.js';
-import { ensureConsoleClient } from './developers/console-client.js';
+import { ensureAccountClient, ensureConsoleClient } from './developers/console-client.js';
 import { DeveloperSessionService } from './developers/session-service.js';
 import { RedisDeveloperSessionStore } from './developers/session-store.js';
 import type { PrismaClient } from './generated/prisma/client.js';
@@ -156,7 +156,8 @@ async function main(): Promise<void> {
       developerSessionKey,
     );
     const consoleClient = await ensureConsoleClient(database, environment.oidcIssuer, owner?.uuid);
-    const clients = new PrismaClientDirectory(database);
+    await ensureAccountClient(database, environment.oidcIssuer);
+    const clients = new PrismaClientDirectory(database, logger);
     const oauth = createOAuthRuntime(
       {
         clientNames: clients,

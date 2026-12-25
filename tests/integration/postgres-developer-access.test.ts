@@ -4,14 +4,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { PrismaAppManager } from '../../src/developers/app-management.js';
 import {
-  LastAdministratorError,
   OwnerAccessError,
   PrismaDeveloperAccessRepository,
 } from '../../src/developers/developer-repository.js';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
 import { createDatabaseClient } from '../../src/infrastructure/database.js';
+import { requireDisposableDatabaseUrl } from './disposable-database.js';
 
-const databaseUrl = requireDatabaseUrl();
+const databaseUrl = requireDisposableDatabaseUrl();
 
 describe('PostgreSQL developer access', (): void => {
   const firstAdminUuid = randomUUID();
@@ -38,43 +38,48 @@ describe('PostgreSQL developer access', (): void => {
     await database.$disconnect();
   });
 
-  it('preserves at least one administrator during concurrent revocation', async (): Promise<void> => {
+  it('preserves at least one administrator when all delete their accounts at once', async (): Promise<void> => {
     const databaseClient = requireDatabase(database);
     // The last-administrator check only exists when the two granted rows are
-    // the only admins; TEST_DATABASE_URL points at a disposable database.
+    // the only admins.
     // Wiping every row is why the Postgres suite runs with --no-file-parallelism.
     await databaseClient.developer.deleteMany();
     const access = new PrismaDeveloperAccessRepository(databaseClient);
     await access.grant(firstAdminUuid, 'admin');
     await access.grant(secondAdminUuid, 'admin');
 
-    const attempts = await Promise.allSettled([
-      access.revoke(firstAdminUuid),
-      access.revoke(secondAdminUuid),
+    const deletions = await Promise.all([
+      access.deleteAccount(firstAdminUuid),
+      access.deleteAccount(secondAdminUuid),
     ]);
-    expect(attempts.filter((attempt): boolean => attempt.status === 'fulfilled')).toHaveLength(1);
-    const rejected = attempts.find((attempt): boolean => attempt.status === 'rejected');
-    expect(rejected).toBeDefined();
-    if (rejected?.status === 'rejected') {
-      expect(rejected.reason).toBeInstanceOf(LastAdministratorError);
-    }
+    expect(deletions.map((deletion) => deletion.retained).toSorted()).toEqual([
+      'administrator',
+      undefined,
+    ]);
     const remaining = await access.list();
-    expect(remaining.filter((developer): boolean => developer.role === 'admin')).toHaveLength(1);
+    expect(remaining.items.filter((developer): boolean => developer.role === 'admin')).toHaveLength(
+      1,
+    );
   });
 
-  it('refuses to revoke or demote the configured owner', async (): Promise<void> => {
+  it('refuses to remove or demote the configured owner', async (): Promise<void> => {
     const databaseClient = requireDatabase(database);
     const protectedAccess = new PrismaDeveloperAccessRepository(databaseClient, secondAdminUuid);
     await protectedAccess.grant(secondAdminUuid, 'admin');
 
-    await expect(protectedAccess.revoke(secondAdminUuid)).rejects.toBeInstanceOf(OwnerAccessError);
+    await expect(protectedAccess.deleteAccount(secondAdminUuid)).resolves.toMatchObject({
+      retained: 'administrator',
+    });
     await expect(protectedAccess.grant(secondAdminUuid, 'developer')).rejects.toBeInstanceOf(
+      OwnerAccessError,
+    );
+    await expect(protectedAccess.setRole(secondAdminUuid, 'developer')).rejects.toBeInstanceOf(
       OwnerAccessError,
     );
     await expect(protectedAccess.find(secondAdminUuid)).resolves.toMatchObject({ role: 'admin' });
   });
 
-  it('isolates developer-owned apps while allowing administrators to manage all clients', async (): Promise<void> => {
+  it('isolates developer-owned apps while allowing administrators to find all clients', async (): Promise<void> => {
     const databaseClient = requireDatabase(database);
     const access = new PrismaDeveloperAccessRepository(databaseClient);
     await access.grant(developerUuid, 'developer');
@@ -97,19 +102,21 @@ describe('PostgreSQL developer access', (): void => {
     });
     const apps = new PrismaAppManager(databaseClient);
 
-    await expect(apps.list(developerUuid, 'developer')).resolves.toHaveLength(1);
-    const visibleToAdministrator = await apps.list(firstAdminUuid, 'admin');
-    expect(
-      visibleToAdministrator.filter((app): boolean => clientIds.includes(app.clientId)),
-    ).toHaveLength(2);
-    await expect(
-      apps.remove(
-        visibleToAdministrator.find((app): boolean => app.clientId === unownedClientId)?.id ??
-          randomUUID(),
-        developerUuid,
-        'developer',
-      ),
-    ).resolves.toBe(false);
+    await expect(apps.list(developerUuid)).resolves.toMatchObject([{ clientId: ownedClientId }]);
+    // An administrator's own list holds only their own applications.
+    await expect(apps.list(firstAdminUuid)).resolves.toEqual([]);
+    const visibleToAdministrator = (await apps.listAll()).items.filter((app): boolean =>
+      clientIds.includes(app.clientId),
+    );
+    expect(visibleToAdministrator).toHaveLength(2);
+
+    const unownedId =
+      visibleToAdministrator.find((app): boolean => app.clientId === unownedClientId)?.id ?? '';
+    await expect(apps.find(unownedId, firstAdminUuid, 'admin')).resolves.toMatchObject({
+      clientId: unownedClientId,
+    });
+    await expect(apps.find(unownedId, developerUuid, 'developer')).resolves.toBeUndefined();
+    await expect(apps.remove(unownedId, developerUuid, 'developer')).resolves.toBe(false);
   });
 });
 
@@ -118,12 +125,4 @@ function requireDatabase(database: PrismaClient | null): PrismaClient {
     throw new Error('PostgreSQL integration test client is not initialized');
   }
   return database;
-}
-
-function requireDatabaseUrl(): string {
-  const value = process.env['TEST_DATABASE_URL'];
-  if (value === undefined) {
-    throw new Error('TEST_DATABASE_URL is required for PostgreSQL developer-access tests');
-  }
-  return value;
 }

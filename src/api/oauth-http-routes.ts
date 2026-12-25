@@ -4,9 +4,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { english } from '../locales/en.js';
 import { getErrorKind } from '../logging/error-kind.js';
-import { ApiError } from './errors.js';
+import { ApiError, ERROR_PAGE_HEADERS, errorPageFor } from './errors.js';
 import {
   authorizeRateLimit,
+  logoutRateLimit,
   publicOidcRateLimit,
   tokenEndpointGlobalRateLimit,
   tokenRateLimit,
@@ -41,6 +42,7 @@ export function registerOidcHttpRoutes(
   const forward = createOidcForwarder(handler, issuer);
   const limitTokenRequests = server.rateLimit(tokenRateLimit);
   const limitAuthorizeRequests = server.rateLimit(authorizeRateLimit);
+  const limitLogoutRequests = server.rateLimit(logoutRateLimit);
   const limitPublicOidcRequests = server.rateLimit(publicOidcRateLimit);
   // Hook limiters skip the chain once one runs, so the shared ceiling uses
   // createRateLimit(), which only inspects the store.
@@ -102,14 +104,14 @@ export function registerOidcHttpRoutes(
   server.route({
     handler: unreachableOidcHandler,
     method: ['GET', 'POST'],
-    onRequest: [limitPublicOidcRequests, forward],
+    onRequest: [limitLogoutRequests, forward],
     schema: oauthEndSessionRouteSchema,
     url: '/oauth2/logout',
   });
   server.route({
     handler: unreachableOidcHandler,
     method: 'POST',
-    onRequest: [limitPublicOidcRequests, forward],
+    onRequest: [limitLogoutRequests, forward],
     schema: oauthEndSessionConfirmRouteSchema,
     url: '/oauth2/logout/confirm',
   });
@@ -192,6 +194,16 @@ function createOidcForwarder(
       if (!reply.raw.headersSent) {
         reply.raw.statusCode = 500;
         reply.raw.setHeader('cache-control', 'no-store');
+        const page = errorPageFor(request, {
+          message: english.api.oauthServerError,
+          statusCode: 500,
+        });
+        if (page !== undefined) {
+          reply.raw.setHeaders(new Map(Object.entries(ERROR_PAGE_HEADERS)));
+          reply.raw.setHeader('content-type', 'text/html; charset=utf-8');
+          reply.raw.end(page);
+          return;
+        }
         reply.raw.setHeader('content-type', 'application/json; charset=utf-8');
       }
       if (!reply.raw.writableEnded) {

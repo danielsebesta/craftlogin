@@ -41,8 +41,9 @@
   [`oidc-provider`](https://github.com/panva/node-oidc-provider).
 - ⚛️ **Race-safe by design.** Codes, grants and refresh tokens are consumed atomically, so
   concurrent redemption always has exactly one winner.
-- 🧑‍💻 **Developer Console.** Register public or confidential clients, rotate secrets, manage exact
-  redirect URIs and app icons.
+- 🧑‍💻 **Open to every developer.** Sign in to the Developer Console with your Minecraft account and
+  create applications right away: public or confidential clients, exact redirect URIs, icons and
+  secret rotation. No approval needed.
 - 🖼️ **Player API and avatars.** Resolve players and render skins, faces, busts and capes from
   signed Mojang textures.
 - 🐳 **Easy to self-host.** One distroless container next to PostgreSQL and Redis.
@@ -74,24 +75,28 @@ verified identity, and nothing completes silently.
 
 ## 🚀 Integrate in minutes
 
-Create an application in the Developer Console, then point your OIDC library at the issuer:
+Any player can register an application. Sign in to the
+[Developer Console](https://craftlogin.com/developers) by joining the server or with Microsoft,
+create the application, then point your OIDC library at the issuer:
 
 ```text
 Issuer      https://craftlogin.com
 Discovery   https://craftlogin.com/.well-known/openid-configuration
-Scopes      openid profile   (+ offline_access for refresh tokens)
+Scopes      openid profile   (+ offline_access and prompt=consent for refresh tokens)
 ```
 
 ```jsonc
-// ID token claims
+// UserInfo
 {
   "sub": "069a79f4-44e9-4726-a5be-fca90e38aaf5", // canonical Minecraft UUID: your stable key
   "preferred_username": "Notch", // display only, it can change
   "picture": "https://craftlogin.com/avatar/069a79f4-44e9-4726-a5be-fca90e38aaf5",
-  "acr": "urn:craftlogin:minecraft-online-mode",
-  "amr": ["minecraft_online_mode"],
 }
 ```
+
+The signed ID token carries the same `sub` and tells you how the player was verified in `acr` and
+`amr`. A developer can own up to 25 applications. Verification is an optional review by an
+administrator: it adds a badge on the sign-in page and never grants access.
 
 The [integration guide](docs/integrations/oidc.md) covers client types, token validation and logout.
 Running instances also serve a machine-readable contract at `/llms.txt`.
@@ -125,7 +130,8 @@ Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.
 
 ## 🛡️ Privacy and acceptable use
 
-CraftLogin stores a player's Minecraft UUID, current username and first/last verification times.
+CraftLogin stores a player's Minecraft UUID, current username, first/last verification times and the
+applications they connected. Players who use the Developer Console also get a developer record.
 Microsoft, Xbox and Minecraft tokens never leave request memory. Details are at `/privacy` on a
 running instance.
 
@@ -137,8 +143,9 @@ compliance with the Minecraft EULA and
 
 ## 📄 License
 
-[MIT](LICENSE) © Daniel Šebesta. The web interface bundles the Pixeloid typefaces (SIL OFL 1.1) and
-Pixelarticons; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE) © Daniel Šebesta. The web interface bundles CraftLogin Sans and CraftLogin Mono,
+which are modified versions of the Pixeloid typefaces (SIL OFL 1.1), and Pixelarticons; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 

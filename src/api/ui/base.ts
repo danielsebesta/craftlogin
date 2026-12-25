@@ -68,7 +68,6 @@ h1,
 h2,
 h3 {
   line-height: 1.25;
-  letter-spacing: -0.01em;
   text-wrap: balance;
 }
 
@@ -105,6 +104,11 @@ samp {
   font-family: var(--font-mono);
 }
 
+/* A date split over two lines reads as two numbers. */
+time {
+  white-space: nowrap;
+}
+
 img,
 svg {
   display: block;
@@ -128,7 +132,7 @@ svg {
 }
 
 .icon-heading .heading-icon {
-  color: var(--accent);
+  color: var(--muted);
 }
 
 button,
@@ -153,8 +157,6 @@ textarea {
 }
 
 main {
-  position: relative;
-  isolation: isolate;
   flex: 1;
   min-width: 0;
 }
@@ -195,33 +197,32 @@ main {
   justify-content: space-between;
 }
 
-/* Header nav links as quiet chips, identical on every page. */
 .page-nav {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--s2);
+  gap: var(--s1) var(--s2);
+  align-items: center;
   min-width: 0;
 }
 
-.page-nav a {
+.page-nav-link {
   display: inline-flex;
   gap: var(--s2);
   align-items: center;
   min-height: var(--control-height);
-  padding: var(--s1) var(--s3);
+  padding-inline: var(--s3);
   color: var(--muted);
   text-decoration: none;
-  border: 1px solid var(--line);
 }
 
-.page-nav a:hover {
+.page-nav-link:hover {
   color: var(--text);
-  border-color: var(--line-strong);
 }
 
-.page-nav a[aria-current="page"] {
+.page-nav-link[aria-current="page"] {
   color: var(--text);
-  border-color: var(--line-strong);
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 0.5em;
 }
 
 /* Collapsible navigation: the checkbox toggles without JavaScript. On wide
@@ -233,14 +234,13 @@ main {
   min-width: var(--control-height);
   min-height: var(--control-height);
   padding: var(--s1) var(--s3);
-  color: var(--muted);
-  border: 1px solid var(--line);
+  color: var(--text);
+  border: 2px solid var(--line-strong);
   cursor: pointer;
 }
 
 .site-nav-button:hover {
-  color: var(--text);
-  border-color: var(--line-strong);
+  background: var(--surface);
 }
 
 .site-nav-button .site-nav-icon-close {
@@ -257,9 +257,11 @@ main {
     display: inline-flex;
   }
 
-  .page-nav {
+  /* Only a navigation with a toggle collapses: without one nothing could open it again. */
+  .site-nav-toggle ~ .page-nav {
     display: none;
     flex-direction: column;
+    align-items: stretch;
     width: 100%;
   }
 
@@ -275,16 +277,18 @@ main {
     display: block;
   }
 
-  .page-nav a {
-    justify-content: center;
+  .site-nav-toggle ~ .page-nav .page-nav-link {
+    padding-inline: 0;
   }
 }
 
+/* The width cap leaves room for the menu button beside the wordmark on the smallest phones. */
 .brand {
   display: inline-flex;
   gap: var(--s2);
   align-items: center;
   min-width: 0;
+  max-width: calc(100% - var(--control-height) - 2 * var(--s4));
   min-height: var(--control-height);
   color: var(--text);
   font-weight: 700;
@@ -293,12 +297,6 @@ main {
 
 .brand:hover {
   color: var(--text);
-}
-
-.brand-mark {
-  flex: none;
-  width: 1.25rem;
-  height: 1.25rem;
 }
 
 .brand-wordmark {
@@ -427,12 +425,16 @@ main {
   clip-path: inset(50%);
 }
 
-/* Ambient grid glow behind the page top that melts into the background. */
+/* Ambient tile glow behind the top of the landing page and the narrow pages. It belongs to
+   the body, so it keeps its height on a page whose content is short. */
+.page-backdrop {
+  position: relative;
+  isolation: isolate;
+}
+
 .page-backdrop::before {
   position: absolute;
-  top: 0;
-  right: calc(50% - 50vw);
-  left: calc(50% - 50vw);
+  inset: 0 0 auto;
   z-index: -1;
   height: min(40rem, 100%);
   content: "";

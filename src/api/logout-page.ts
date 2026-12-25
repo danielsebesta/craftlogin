@@ -1,64 +1,104 @@
 import { english } from '../locales/en.js';
 import type { LogoutSourceRenderer, PostLogoutSuccessRenderer } from '../oauth/provider.js';
+import { DEVELOPER_SESSION_COOKIE } from './developer-cookies.js';
 import { escapeHtml } from './html.js';
 import { PAGE_CONTENT_SECURITY_POLICY } from './page-csp.js';
-import { renderPageDocument } from './ui/document.js';
-import { renderIcon } from './ui/icons.js';
+import { renderLinkedText } from './ui/linked-text.js';
+import { HOME_ACTION, renderMessageFacts } from './ui/message-card.js';
+import { renderOAuthErrorPage, type OAuthErrorPageInput } from './ui/oauth-error-page.js';
 
 type LogoutPageContext = Pick<Parameters<LogoutSourceRenderer>[0], 'body' | 'set' | 'type'>;
 
+export interface SignedOutPageInput {
+  /** True while the Developer Console may still be open in this browser. */
+  readonly consoleSession: boolean;
+}
+
+/**
+ * Asks before the provider ends the session. Staying is a plain link: submitting the
+ * provider's form without `logout` would still disconnect the application that asked.
+ */
 export const renderLogoutPage = ((context: LogoutPageContext, form: string): void => {
   const strings = english.logout;
-  setPageHeaders(context);
-  context.type = 'html';
-  context.body = renderPageDocument({
-    content: `      <section class="card consent-card" aria-labelledby="logout-heading">
-        <div class="consent-title">
-          <h1 class="icon-heading" id="logout-heading">${renderIcon('logout', 'heading-icon')}${escapeHtml(strings.heading)}</h1>
-          <p class="lead">${escapeHtml(strings.body)}</p>
-        </div>
-        ${form}
-        <div class="button-row">
-          <button class="button" type="submit" form="op.logoutForm" name="logout" value="yes">${renderIcon('logout', 'button-icon')}${escapeHtml(strings.confirm)}</button>
-          <button class="button button-secondary" type="submit" form="op.logoutForm">${renderIcon('refresh', 'button-icon')}${escapeHtml(strings.decline)}</button>
-        </div>
-      </section>`,
-    footer: [english.interaction.footer],
-    header: { brand: english.interaction.brand },
-    layout: 'narrow',
-    mainClass: 'page-column signin',
-    stylesheet: '/assets/interaction.css',
+  sendPage(context, {
+    action: {
+      form: 'op.logoutForm',
+      kind: 'submit',
+      label: strings.confirm,
+      name: 'logout',
+      primary: true,
+      value: 'yes',
+    },
+    // One element, because the form has no height but would add a gap of its own.
+    content: `<div>${renderMessageFacts([
+      { content: escapeHtml(strings.consequences.session), icon: 'link' },
+      {
+        content: renderLinkedText(strings.consequences.offline, {
+          account: { href: '/account', label: strings.accountLinkLabel },
+        }),
+        icon: 'clock',
+      },
+    ])}${form}</div>`,
+    heading: strings.heading,
+    lead: strings.body,
+    secondaryAction: { href: '/oauth2/logout/success', kind: 'link', label: strings.decline },
     title: strings.title,
+    tone: 'neutral',
   });
 }) satisfies LogoutSourceRenderer;
 
-export const renderLogoutSuccessPage = ((context: LogoutPageContext): void => {
-  const strings = english.logoutSuccess;
-  setPageHeaders(context);
-  context.type = 'html';
-  context.body = renderPageDocument({
-    content: `      <section class="card consent-card" aria-labelledby="logout-success-heading">
-        <div class="consent-title">
-          <h1 class="icon-heading" id="logout-success-heading">${renderIcon('check', 'heading-icon')}${escapeHtml(strings.heading)}</h1>
-          <p class="lead">${escapeHtml(strings.body)}</p>
-        </div>
-        <div class="button-row">
-          <a class="button button-secondary" href="/">${renderIcon('home', 'button-icon')}${escapeHtml(strings.returnAction)}</a>
-        </div>
-      </section>`,
-    footer: [english.interaction.footer],
-    header: { brand: english.interaction.brand },
-    layout: 'narrow',
-    mainClass: 'page-column signin',
-    stylesheet: '/assets/interaction.css',
-    title: strings.title,
-  });
+/**
+ * The provider sends the browser here after confirming and after declining, and anyone can
+ * link to it, so the session decides what the page says.
+ */
+export const renderLogoutSuccessPage = (async (context): Promise<void> => {
+  const session = await context.oidc.provider.Session.get(context);
+  if (session.accountId === undefined) {
+    renderSignedOutPage(context, {
+      consoleSession:
+        context.cookies.get(DEVELOPER_SESSION_COOKIE, { signed: false }) !== undefined,
+    });
+  } else {
+    renderStillSignedInPage(context);
+  }
 }) satisfies PostLogoutSuccessRenderer;
 
-function setPageHeaders(context: LogoutPageContext): void {
+export function renderSignedOutPage(context: LogoutPageContext, input: SignedOutPageInput): void {
+  const strings = english.logoutSuccess;
+  sendPage(context, {
+    action: HOME_ACTION,
+    heading: strings.heading,
+    lead: input.consoleSession ? `${strings.body} ${strings.consoleNote}` : strings.body,
+    leadLinks: { console: { href: '/developers', label: strings.consoleLinkLabel } },
+    title: strings.title,
+    tone: 'success',
+  });
+}
+
+export function renderStillSignedInPage(context: LogoutPageContext): void {
+  const strings = english.logout.declined;
+  sendPage(context, {
+    action: { href: '/account', kind: 'link', label: strings.accountAction },
+    heading: strings.heading,
+    lead: strings.body,
+    title: strings.title,
+    tone: 'neutral',
+  });
+}
+
+function sendPage(
+  context: LogoutPageContext,
+  page: Omit<OAuthErrorPageInput, 'brand' | 'footer'>,
+): void {
   context.set('cache-control', 'no-store');
   context.set('content-security-policy', PAGE_CONTENT_SECURITY_POLICY);
   context.set('referrer-policy', 'no-referrer');
   context.set('x-content-type-options', 'nosniff');
   context.set('x-frame-options', 'DENY');
+  context.type = 'html';
+  context.body = renderOAuthErrorPage({
+    ...page,
+    brand: english.interaction.brand,
+    footer: english.interaction.footer,
+  });
 }

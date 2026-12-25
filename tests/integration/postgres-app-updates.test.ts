@@ -1,14 +1,31 @@
 import { randomUUID } from 'node:crypto';
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { PrismaAppManager, type ManagedApp } from '../../src/developers/app-management.js';
-import { CONSOLE_CLIENT_ID } from '../../src/developers/console-client.js';
+import {
+  PrismaAppManager,
+  type ManagedApp,
+  type SecretReset,
+} from '../../src/developers/app-management.js';
+import { FIRST_PARTY_CLIENT_IDS } from '../../src/developers/console-client.js';
 import type { PrismaClient } from '../../src/generated/prisma/client.js';
+import { ArrivalQueue } from '../../src/infrastructure/arrival-queue.js';
 import { createDatabaseClient } from '../../src/infrastructure/database.js';
 import { hashClientSecret, verifyClientSecret } from '../../src/oauth/client-secret.js';
 
 const databaseUrl = requireDatabaseUrl();
+const hashing = vi.hoisted(() => ({ before: (): Promise<unknown> => Promise.resolve() }));
+
+vi.mock(import('../../src/oauth/client-secret.js'), async (importOriginal) => {
+  const original = await importOriginal();
+  return {
+    ...original,
+    hashClientSecret: async (secret: string): Promise<string> => {
+      await hashing.before();
+      return await original.hashClientSecret(secret);
+    },
+  };
+});
 
 describe('PostgreSQL application updates', (): void => {
   const ownerUuid = randomUUID();
@@ -69,7 +86,7 @@ describe('PostgreSQL application updates', (): void => {
       apps.updateRedirectUris(appId, otherDeveloperUuid, 'developer', [
         'https://attacker.example/callback',
       ]),
-    ).resolves.toBe(false);
+    ).resolves.toBe('unavailable');
     await expect(storedRedirectUris(databaseClient, appId)).resolves.toEqual([
       'https://app.example/callback',
     ]);
@@ -80,13 +97,13 @@ describe('PostgreSQL application updates', (): void => {
       'http://localhost:3000/oauth/return',
     ];
     await expect(apps.updateRedirectUris(appId, ownerUuid, 'developer', updatedList)).resolves.toBe(
-      true,
+      'changed',
     );
     await expect(storedRedirectUris(databaseClient, appId)).resolves.toEqual(updatedList);
 
     await expect(
       apps.updateRedirectUris(appId, adminRoleUuid, 'admin', ['https://admin.example/cb']),
-    ).resolves.toBe(true);
+    ).resolves.toBe('changed');
     await expect(storedRedirectUris(databaseClient, appId)).resolves.toEqual([
       'https://admin.example/cb',
     ]);
@@ -100,13 +117,12 @@ describe('PostgreSQL application updates', (): void => {
       await databaseClient.app.update({ data: { verifiedAt: new Date() }, where: { id: appId } });
     };
     const verification = async (): Promise<string | undefined> =>
-      (await apps.list(ownerUuid, 'developer')).find((app): boolean => app.id === appId)
-        ?.verification;
+      (await apps.find(appId, ownerUuid, 'developer'))?.verification;
 
     await markVerified();
     await expect(
       apps.updateRedirectUris(appId, ownerUuid, 'developer', ['https://app.example/moved']),
-    ).resolves.toBe(true);
+    ).resolves.toBe('changed');
     await expect(verification()).resolves.toBe('none');
 
     await markVerified();
@@ -122,10 +138,64 @@ describe('PostgreSQL application updates', (): void => {
     await markVerified();
     await expect(
       apps.updateRedirectUris(appId, otherDeveloperUuid, 'developer', ['https://x.example/cb']),
-    ).resolves.toBe(false);
+    ).resolves.toBe('unavailable');
     await expect(verification()).resolves.toBe('verified');
     await expect(apps.removeIcon(appId, ownerUuid, 'developer')).resolves.toBe(true);
     await expect(verification()).resolves.toBe('none');
+  });
+
+  it('leaves the label, the request and the revision alone when the list stays the same', async (): Promise<void> => {
+    const databaseClient = requireDatabase(database);
+    const apps = new PrismaAppManager(databaseClient);
+    const appId = await requireAppId(databaseClient, confidentialClientId);
+    const list = ['https://same.example/a', 'https://same.example/b'];
+    const save = async (redirectUris: string[]): Promise<string> =>
+      await apps.updateRedirectUris(appId, ownerUuid, 'developer', redirectUris);
+    await expect(save(list)).resolves.toBe('changed');
+
+    for (const reviewed of [
+      { verifiedAt: new Date('2026-03-04T05:06:07.000Z') },
+      { verificationNote: 'Please', verificationRequestedAt: new Date('2026-03-04T05:06:07.000Z') },
+    ]) {
+      await databaseClient.app.update({ data: reviewed, where: { id: appId } });
+      const before = await databaseClient.app.findUniqueOrThrow({ where: { id: appId } });
+
+      await expect(save(list)).resolves.toBe('unchanged');
+
+      await expect(databaseClient.app.findUniqueOrThrow({ where: { id: appId } })).resolves.toEqual(
+        before,
+      );
+      await databaseClient.app.update({
+        data: { verificationNote: null, verificationRequestedAt: null, verifiedAt: null },
+        where: { id: appId },
+      });
+    }
+
+    // Of two equal submissions at once, one is the change and the other one finds it made.
+    for (let round = 0; round < 10; round += 1) {
+      const { revision } = await databaseClient.app.findUniqueOrThrow({ where: { id: appId } });
+      const next = [`https://same.example/${round.toString()}`];
+      expect((await Promise.all([save(next), save(next)])).toSorted()).toEqual([
+        'changed',
+        'unchanged',
+      ]);
+      const after = await databaseClient.app.findUniqueOrThrow({ where: { id: appId } });
+      expect(after.revision).toBe(revision + 1);
+    }
+  });
+
+  it('lists and counts applications without reading their redirect URIs', async (): Promise<void> => {
+    const databaseClient = requireDatabase(database);
+    const apps = new PrismaAppManager(databaseClient);
+
+    const full = await apps.list(ownerUuid);
+    const summaries = await apps.listSummaries(ownerUuid);
+
+    expect(full.length).toBeGreaterThan(1);
+    expect(summaries).toEqual(full.map((app) => ({ ...app, redirectUris: undefined })));
+    expect(summaries[0]).not.toHaveProperty('redirectUris');
+    await expect(apps.countOwned(ownerUuid)).resolves.toBe(full.length);
+    await expect(apps.countOwned(otherDeveloperUuid)).resolves.toBe(0);
   });
 
   it('refuses an approval for a version the administrator did not see', async (): Promise<void> => {
@@ -133,7 +203,7 @@ describe('PostgreSQL application updates', (): void => {
     const apps = new PrismaAppManager(databaseClient);
     const appId = await requireAppId(databaseClient, confidentialClientId);
     const current = async (): Promise<ManagedApp | undefined> =>
-      (await apps.list(ownerUuid, 'developer')).find((app): boolean => app.id === appId);
+      await apps.find(appId, ownerUuid, 'developer');
     await expect(apps.requestVerification(appId, ownerUuid, undefined)).resolves.toBe('applied');
     const reviewed = (await current())?.revision ?? -1;
 
@@ -146,13 +216,12 @@ describe('PostgreSQL application updates', (): void => {
     await expect(apps.decideVerification(appId, 'revoke', reviewed + 1)).resolves.toBe('applied');
   });
 
-  it('switches skin verification only for the owner and never edits the console', async (): Promise<void> => {
+  it('switches skin verification only for the owner', async (): Promise<void> => {
     const databaseClient = requireDatabase(database);
     const apps = new PrismaAppManager(databaseClient);
     const appId = await requireAppId(databaseClient, confidentialClientId);
     const enabled = async (): Promise<boolean | undefined> =>
-      (await apps.list(ownerUuid, 'developer')).find((app): boolean => app.id === appId)
-        ?.skinVerificationEnabled;
+      (await apps.find(appId, ownerUuid, 'developer'))?.skinVerificationEnabled;
 
     await expect(enabled()).resolves.toBe(false);
     await expect(
@@ -166,31 +235,56 @@ describe('PostgreSQL application updates', (): void => {
       true,
     );
     await expect(enabled()).resolves.toBe(false);
+  });
 
-    // A database that has served the application already holds the seeded console client.
-    const seeded = await databaseClient.app.findUnique({ where: { clientId: CONSOLE_CLIENT_ID } });
-    const consoleApp =
+  it.each(FIRST_PARTY_CLIENT_IDS)('never edits or removes %s', async (clientId): Promise<void> => {
+    const databaseClient = requireDatabase(database);
+    const apps = new PrismaAppManager(databaseClient);
+
+    // A database that has served the application already holds the seeded clients.
+    const seeded = await databaseClient.app.findUnique({ where: { clientId } });
+    const firstParty =
       seeded ??
-      (await databaseClient.app.create({
-        data: { clientId: CONSOLE_CLIENT_ID, name: 'Developer Console', redirectUris: [] },
-      }));
+      (await databaseClient.app.create({ data: { clientId, name: clientId, redirectUris: [] } }));
     try {
       await expect(
-        apps.setSkinVerification(consoleApp.id, adminRoleUuid, 'admin', true),
+        apps.setSkinVerification(firstParty.id, adminRoleUuid, 'admin', true),
       ).resolves.toBe(false);
       await expect(
-        apps.updateRedirectUris(consoleApp.id, adminRoleUuid, 'admin', ['https://x.example/cb']),
-      ).resolves.toBe(false);
+        apps.updateRedirectUris(firstParty.id, adminRoleUuid, 'admin', ['https://x.example/cb']),
+      ).resolves.toBe('unavailable');
       await expect(
-        apps.setIcon(consoleApp.id, adminRoleUuid, 'admin', {
+        apps.setIcon(firstParty.id, adminRoleUuid, 'admin', {
           hash: 'a'.repeat(64),
           png: Buffer.from('icon-bytes'),
         }),
       ).resolves.toBe(false);
-      await expect(apps.remove(consoleApp.id, adminRoleUuid, 'admin')).resolves.toBe(false);
+      await expect(apps.remove(firstParty.id, adminRoleUuid, 'admin')).resolves.toBe(false);
+      await expect(apps.removeIcon(firstParty.id, adminRoleUuid, 'admin')).resolves.toBe(false);
+
+      // Even a row with a secret, an owner and no label stays out of reach.
+      await databaseClient.app.update({
+        data: {
+          clientSecretHash: await hashClientSecret('cls_first-party'),
+          ownerUuid,
+          verifiedAt: null,
+        },
+        where: { id: firstParty.id },
+      });
+      await expect(apps.resetSecret(firstParty.id, adminRoleUuid, 'admin')).resolves.toEqual({
+        status: 'unavailable',
+      });
+      await expect(apps.requestVerification(firstParty.id, ownerUuid, undefined)).resolves.toBe(
+        'unavailable',
+      );
+      await expect(
+        apps.decideVerification(firstParty.id, 'approve', firstParty.revision),
+      ).resolves.toBe('unavailable');
     } finally {
       if (seeded === null) {
-        await databaseClient.app.delete({ where: { id: consoleApp.id } });
+        await databaseClient.app.delete({ where: { id: firstParty.id } });
+      } else {
+        await databaseClient.app.update({ data: seeded, where: { id: seeded.id } });
       }
     }
   });
@@ -207,6 +301,10 @@ describe('PostgreSQL application updates', (): void => {
       ['https://*.example/callback'],
       ['https://app.example/cb#fragment'],
       ['https://app.example/cb', 'https://app.example/cb'],
+      ['https://app.example/\u0000'],
+      Array.from({ length: 5 }, (_unused, index): string =>
+        `https://app.example/${index.toString()}`.padEnd(2_000, 'x'),
+      ),
     ]) {
       await expect(
         apps.updateRedirectUris(appId, ownerUuid, 'developer', redirectUris),
@@ -221,22 +319,17 @@ describe('PostgreSQL application updates', (): void => {
     const appId = await requireAppId(databaseClient, confidentialClientId);
 
     // Another developer must not rotate the secret.
-    await expect(apps.resetSecret(appId, otherDeveloperUuid, 'developer')).resolves.toBeUndefined();
+    await expect(apps.resetSecret(appId, otherDeveloperUuid, 'developer')).resolves.toEqual({
+      status: 'unavailable',
+    });
 
     const rotated = await apps.resetSecret(appId, ownerUuid, 'developer');
-    expect(rotated).toMatch(/^cls_[A-Za-z0-9_-]{43}$/u);
-    expect(rotated).not.toBe('cls_initial-secret');
+    const clientSecret = rotated.status === 'reset' ? rotated.clientSecret : '';
+    expect(clientSecret).toMatch(/^cls_[A-Za-z0-9_-]{43}$/u);
+    expect(clientSecret).not.toBe('cls_initial-secret');
 
-    const stored = await databaseClient.app.findUniqueOrThrow({
-      select: { clientSecretHash: true },
-      where: { id: appId },
-    });
-    expect(stored.clientSecretHash).not.toBeNull();
-    const hash = stored.clientSecretHash ?? '';
-    await expect(verifyClientSecret(hash, rotated ?? '', '203.0.113.7')).resolves.toBe(true);
-    await expect(verifyClientSecret(hash, 'cls_initial-secret', '203.0.113.7')).resolves.toBe(
-      false,
-    );
+    await expect(isStoredSecret(databaseClient, appId, clientSecret)).resolves.toBe(true);
+    await expect(isStoredSecret(databaseClient, appId, 'cls_initial-secret')).resolves.toBe(false);
   });
 
   it('cannot rotate a secret for a public client or a missing application', async (): Promise<void> => {
@@ -244,8 +337,11 @@ describe('PostgreSQL application updates', (): void => {
     const apps = new PrismaAppManager(databaseClient);
     const publicAppId = await requireAppId(databaseClient, publicClientId);
 
-    await expect(apps.resetSecret(publicAppId, ownerUuid, 'developer')).resolves.toBeUndefined();
-    await expect(apps.resetSecret(randomUUID(), ownerUuid, 'developer')).resolves.toBeUndefined();
+    for (const appId of [publicAppId, randomUUID()]) {
+      await expect(apps.resetSecret(appId, ownerUuid, 'developer')).resolves.toEqual({
+        status: 'unavailable',
+      });
+    }
 
     const stored = await databaseClient.app.findUniqueOrThrow({
       select: { clientSecretHash: true },
@@ -253,6 +349,81 @@ describe('PostgreSQL application updates', (): void => {
     });
     expect(stored.clientSecretHash).toBeNull();
   });
+
+  it('never shows a secret that an overlapping reset has replaced', async (): Promise<void> => {
+    const databaseClient = requireDatabase(database);
+    const appId = await requireAppId(databaseClient, confidentialClientId);
+    // Two managers stand for two processes, which share nothing but the database.
+    const managers = [new PrismaAppManager(databaseClient), new PrismaAppManager(databaseClient)];
+
+    for (let round = 0; round < 5; round += 1) {
+      const resets = await Promise.all(
+        managers.map((apps) => apps.resetSecret(appId, ownerUuid, 'developer')),
+      );
+
+      const shown = resets.flatMap((reset): string[] =>
+        reset.status === 'reset' ? [reset.clientSecret] : [],
+      );
+      expect(resets.map(({ status }) => status).toSorted()).toEqual(['replaced', 'reset']);
+      await expect(isStoredSecret(databaseClient, appId, shown[0] ?? '')).resolves.toBe(true);
+    }
+  });
+
+  it('leaves the only database connection free while a reset hashes', async (): Promise<void> => {
+    const single = createDatabaseClient(databaseUrl, 1);
+    let otherQuery: number | undefined;
+    // The hash waits for this query. If the reset kept the connection, neither could finish.
+    hashing.before = async (): Promise<void> => {
+      otherQuery = await single.app.count();
+    };
+    try {
+      const apps = new PrismaAppManager(single);
+      const appId = await requireAppId(single, confidentialClientId);
+
+      const reset = await apps.resetSecret(appId, ownerUuid, 'developer');
+
+      expect(reset.status).toBe('reset');
+      expect(otherQuery).toBeGreaterThan(0);
+    } finally {
+      hashing.before = (): Promise<void> => Promise.resolve();
+      await single.$disconnect();
+    }
+  });
+
+  it('stores the secret of the last answer when resets wait for each other', async (): Promise<void> => {
+    const databaseClient = requireDatabase(database);
+    const apps = new PrismaAppManager(databaseClient);
+    const appId = await requireAppId(databaseClient, confidentialClientId);
+    const queue = new ArrivalQueue();
+
+    const answers = await Promise.all(
+      Array.from({ length: 6 }, async (): Promise<SecretReset> => {
+        const turn = queue.join(appId);
+        await turn.ready;
+        const reset = await apps.resetSecret(appId, ownerUuid, 'developer');
+        turn.leave();
+        return reset;
+      }),
+    );
+
+    expect(answers.every(({ status }): boolean => status === 'reset')).toBe(true);
+    const last = answers.at(-1);
+    await expect(
+      isStoredSecret(databaseClient, appId, last?.status === 'reset' ? last.clientSecret : ''),
+    ).resolves.toBe(true);
+  });
+
+  async function isStoredSecret(
+    databaseClient: PrismaClient,
+    appId: string,
+    clientSecret: string,
+  ): Promise<boolean> {
+    const { clientSecretHash } = await databaseClient.app.findUniqueOrThrow({
+      select: { clientSecretHash: true },
+      where: { id: appId },
+    });
+    return await verifyClientSecret(clientSecretHash ?? '', clientSecret, '203.0.113.7');
+  }
 
   async function requireAppId(databaseClient: PrismaClient, clientId: string): Promise<string> {
     const app = await databaseClient.app.findUnique({ select: { id: true }, where: { clientId } });

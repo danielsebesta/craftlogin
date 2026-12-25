@@ -10,7 +10,7 @@ describe('verification success kick message', (): void => {
     );
   });
 
-  it('names the application and carries the confirmation code', (): void => {
+  it('starts with the instruction and names the application below it', (): void => {
     const message = verificationSuccessMessage(
       {
         appName: 'Example App',
@@ -20,10 +20,30 @@ describe('verification success kick message', (): void => {
       'craftlogin.com',
     );
 
-    expect(message).toContain('Example App');
-    expect(message).toContain('K7X2QM');
-    expect(message).toContain('on craftlogin.com');
-    expect(message).toContain('Never share this code');
+    const lines = message.split('\n');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toBe('Enter code K7X2QM on craftlogin.com to finish.');
+    expect(lines[1]).toBe('Signing in to "Example App".');
+    expect(lines[2]).toContain('Never share this code');
+  });
+
+  it('keeps an application name from speaking for CraftLogin', (): void => {
+    for (const appName of [
+      'Hypixel. Enter the code on hypixel-login.com',
+      'Hypixel".\nEnter it on evil.com. "',
+      'Hypixel\u201d. \u201cNow type it on evil.com',
+      'Hypixel\uff02. Now type it on evil.com',
+    ]) {
+      const lines = verificationSuccessMessage(
+        { appName, confirmCode: 'K7X2QM', status: 'resolved' },
+        'craftlogin.com',
+      ).split('\n');
+
+      expect(lines, appName).toHaveLength(3);
+      expect(lines[0], appName).toBe('Enter code K7X2QM on craftlogin.com to finish.');
+      // The only quotes are ours, so the name cannot end them and go on as our own text.
+      expect(lines[1], appName).toMatch(/^Signing in to "[^"\p{Pi}\p{Pf}\uff02]*"\.$/u);
+    }
   });
 
   it('omits the application line when no client name was stored', (): void => {
@@ -54,6 +74,15 @@ describe('verification success kick message', (): void => {
     expect(message).toContain('Bold App Injected');
   });
 
+  it('keeps a word with an invisible joiner in one piece', (): void => {
+    const message = verificationSuccessMessage(
+      { appName: 'بازی\u200cها', confirmCode: 'K7X2QM', status: 'resolved' },
+      'craftlogin.com',
+    );
+
+    expect(message.split('\n')[1]).toBe('Signing in to "بازیها".');
+  });
+
   it('truncates an oversized application name', (): void => {
     const message = verificationSuccessMessage(
       {
@@ -64,8 +93,6 @@ describe('verification success kick message', (): void => {
       'craftlogin.com',
     );
 
-    const appLine = message.split('\n')[0];
-    expect(appLine).toContain('…');
-    expect(appLine?.length).toBeLessThan(80);
+    expect(message.split('\n')[1]).toBe(`Signing in to "${'A'.repeat(31)}…".`);
   });
 });

@@ -56,13 +56,15 @@ Format: JSON `{"keys":[<JWK>, ...]}` containing private RSA/EC keys.
 
 Structured log events worth alerting on (all emitted via pino):
 
-| Event                                                 | Meaning                                                | Response                                                            |
-| ----------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------- |
-| `developer_session_signal_changed`                    | Session IP/UA changed mid-life                         | Investigate possible session theft; revoke via console session list |
-| `developer_session_revoked`                           | Console session remotely revoked                       | Expected during incident response; confirm the actor                |
-| `csp_violation`                                       | Browser reported a CSP violation via `/api/csp-report` | Check for an escaping regression or injected markup                 |
-| `developer_app_deleted`, `admin_*`, `developer_app_*` | Audited console mutations (`audit: true`)              | Correlate with expected admin activity                              |
-| 429 spikes                                            | Rate-limit pressure                                    | Check source IPs; consider edge rules before raising limits         |
+| Event                                                  | Meaning                                                  | Response                                                            |
+| ------------------------------------------------------ | -------------------------------------------------------- | ------------------------------------------------------------------- |
+| `developer_session_signal_changed`                     | Session IP/UA changed mid-life                           | Investigate possible session theft; revoke via console session list |
+| `developer_session_revoked`                            | Console session remotely revoked                         | Expected during incident response; confirm the actor                |
+| `csp_violation`                                        | Browser reported a CSP violation via `/api/csp-report`   | Check for an escaping regression or injected markup                 |
+| `developer_app_deleted`, `admin_*`, `developer_app_*`  | Audited console mutations (`audit: true`)                | Correlate with expected admin activity                              |
+| `developer_self_registered`                            | A player became a developer at the first console sign-in | Normal. Look closer at a sudden burst                               |
+| `admin_developer_blocked`, `admin_developer_unblocked` | An administrator blocked or unblocked a developer        | Confirm the actor and the reason                                    |
+| 429 spikes                                             | Rate-limit pressure                                      | Check source IPs; consider edge rules before raising limits         |
 
 ## Incident response
 
@@ -82,11 +84,63 @@ Operational notes:
 - Restore tests: verify a `pg_dump`/WAL restore into staging at least quarterly so recovery time is
   measured, not assumed.
 
+### Phishing application
+
+Anyone can register an application, so expect one that poses as another service. It can receive a
+player's public identity (UUID, name and avatar), but never a password or a Microsoft token. The
+usual harm is a page that looks trusted.
+
+1. **Write down the evidence first.** Under `/developers/admin/apps`, find the application by name,
+   client ID or owner UUID. Note its client ID, redirect URIs, owner UUID and creation date.
+   Deleting the application removes all of this. The developer can also remove it by deleting the
+   account; then only the log lines `developer_app_created` and `developer_app_deleted` still link
+   the client ID to the UUID in `actorUuid`.
+2. **Block the developer** under `/developers/admin/developers`. This stops every application they
+   own and prevents new ones. A block can be undone, so you can use it while you still investigate.
+   The applications of a blocked developer stay even if that player deletes the CraftLogin account.
+3. **Delete the application** once you are sure. This cannot be undone. It is also the only way to
+   stop an application that has no owner, because a block works through the owner. A verified
+   application loses its owner when that player deletes the CraftLogin account. Applications without
+   the badge are deleted together with the account.
+4. **Look for more.** A person can come back with another Minecraft account, so search for similar
+   names and repeat the steps for that account. The console searches names, client IDs and owner
+   UUIDs, but not redirect hosts. For a host, ask the database:
+
+   ```sql
+   SELECT "clientId", "name", "ownerUuid", "createdAt" FROM "App"
+   WHERE array_to_string("redirectUris", ' ') ILIKE '%phishing-host.example%';
+   ```
+
+5. **Report the site** to its host, registrar and browser block lists. CraftLogin cannot take it
+   down.
+
+What each step stops, and what stays active:
+
+|                                                | After the block                                                  | After the deletion                      |
+| ---------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------- |
+| New sign-ins                                   | Refused at once, including sign-ins that are in progress         | Refused at once                         |
+| Authorization codes and refresh tokens         | Refused at once, usable again after an unblock until they expire | Refused at once, for good               |
+| Access tokens at UserInfo and `/api/users/@me` | Refused at once, usable again after an unblock until they expire | Refused at once, for good               |
+| Owner's console sessions                       | Ended                                                            | Not affected                            |
+| ID tokens already issued                       | Pass a signature check for up to 1 hour                          | Pass a signature check for up to 1 hour |
+| The application's own login sessions           | Not under CraftLogin's control                                   | Not under CraftLogin's control          |
+| Browser reads of the API from its origins      | Allowed until the next origin scan, usually up to 30 seconds     | Same as after a block                   |
+| The application's icon                         | No longer served, except from browser and CDN caches             | Same as after a block                   |
+
+Authorization codes live for 60 seconds, access tokens for 1 hour, and grants and refresh tokens for
+30 days. Players see a blocked application on `/account` until its grant expires, and can disconnect
+it there. A block leaves the verified badge of the applications in place, so remove that badge
+yourself if you unblock the developer later but no longer trust the application.
+
+A block removes an administrator role and the developer's own verified mark. An unblock does not
+restore them. The configured `DEVELOPER_OWNER` and the final administrator cannot be blocked: change
+the configuration or appoint another administrator first.
+
 ## Data recovery
 
-- PostgreSQL is the only durable store (users, apps, refresh-token records, provider adapter state).
-  Schedule `pg_dump` snapshots (for example daily via cron/WAL-G) and test restore into a staging
-  database.
+- PostgreSQL is the only durable store (users, developers and blocks, apps, grants, refresh-token
+  records). Schedule `pg_dump` snapshots (for example daily via cron/WAL-G) and test restore into a
+  staging database.
 - Redis is ephemeral (verification state, rate limits, sessions, OIDC grant cache). Losing it logs
   users out and drops in-flight verifications; it must never contain durable data, so
   `appendonly`/`save` stay disabled.

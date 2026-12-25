@@ -11,27 +11,40 @@ import type { AppRegistrationInput, RegisteredApp } from '../../src/api/app-regi
 import type { CurrentUser } from '../../src/api/current-user.js';
 import { ApiError } from '../../src/api/errors.js';
 import { english } from '../../src/locales/en.js';
-import { OAuthInteractionStateError } from '../../src/oauth/interaction-gateway.js';
+import { INTERACTION_TTL_SECONDS } from '../../src/oauth/constants.js';
+import {
+  OAuthInteractionExpiredError,
+  OAuthInteractionStateError,
+} from '../../src/oauth/interaction-gateway.js';
 import type { AuthenticatedDeveloperSession } from '../../src/developers/session-service.js';
 import type { AppIconStore } from '../../src/developers/app-icon-store.js';
+import { ADMIN_PAGE_SIZE } from '../../src/developers/paging.js';
 import type { ApiInteractionService } from '../../src/api/interaction-routes.js';
 import {
   appRegistrationRateLimit,
   authorizeRateLimit,
   avatarRawRateLimit,
   avatarRenderRateLimit,
+  logoutRateLimit,
   playerProfileRateLimit,
   publicOidcRateLimit,
+  skinVerificationStartRateLimit,
   tokenRateLimit,
   verificationStatusRateLimit,
 } from '../../src/api/rate-limit.js';
 import { createApiServer } from '../../src/api/server.js';
+import { THEME_COLOR } from '../../src/api/ui/document.js';
+import { FONT_FILES, fontRoute } from '../../src/api/ui/fonts.js';
 import type {
   OAuthInteractionAbortion,
   OAuthInteractionCompletion,
 } from '../../src/oauth/interaction-service.js';
 import type { VerificationStatus } from '../../src/verification/types.js';
 import type { SkinVerificationChallenge } from '../../src/verification/redis-skin-verification-store.js';
+import {
+  SkinVerificationPlayerNotFoundError,
+  SkinVerificationResolutionError,
+} from '../../src/verification/skin-verification-service.js';
 import {
   MicrosoftJavaOwnershipRequiredError,
   MicrosoftOAuthHttpError,
@@ -49,6 +62,7 @@ class InteractionStub implements ApiInteractionService {
   public statusValue: VerificationStatus = { status: 'pending', code: 'ABCDEFGH' };
   public expectedIds: (string | undefined)[] = [];
   public skinChallenge: SkinVerificationChallenge | undefined;
+  public skinError: Error | undefined;
   public skinUsername: string | undefined;
   public verifiedPlayer: { uuid: string; username: string } | undefined;
   public requiresConfirmCode = false;
@@ -72,8 +86,9 @@ class InteractionStub implements ApiInteractionService {
     code: string;
     interactionId: string;
     kind: 'login';
+    redirectHost: string;
     scope: string;
-    skinChallenge?: { height: 32 | 64; model: 'classic' | 'slim'; username: string };
+    skinChallenge?: { hasOriginalSkin: boolean; model: 'classic' | 'slim'; username: string };
     allowsSkinVerification: boolean;
     allowsOnlineVerification: boolean;
     allowsMicrosoftVerification: boolean;
@@ -86,6 +101,7 @@ class InteractionStub implements ApiInteractionService {
       code: 'ABCDEFGH',
       interactionId: 'interaction-id',
       kind: 'login',
+      redirectHost: 'maps.example',
       scope: 'openid profile',
       allowsOnlineVerification: true,
       allowsMicrosoftVerification: true,
@@ -96,7 +112,7 @@ class InteractionStub implements ApiInteractionService {
         ? {}
         : {
             skinChallenge: {
-              height: this.skinChallenge.height,
+              hasOriginalSkin: this.skinChallenge.originalBody !== undefined,
               model: this.skinChallenge.model,
               username: this.skinChallenge.username,
             },
@@ -128,6 +144,16 @@ class InteractionStub implements ApiInteractionService {
   ): Promise<void> {
     this.expectedIds.push(expectedInteractionId);
     this.skinUsername = username;
+    return this.skinError === undefined ? Promise.resolve() : Promise.reject(this.skinError);
+  }
+
+  public discardSkin(
+    _request: IncomingMessage,
+    _response: ServerResponse,
+    expectedInteractionId?: string,
+  ): Promise<void> {
+    this.expectedIds.push(expectedInteractionId);
+    this.skinChallenge = undefined;
     return Promise.resolve();
   }
 
@@ -249,9 +275,10 @@ describe('CraftLogin API server', (): void => {
     expect(response.headers['content-security-policy']).toContain("manifest-src 'self'");
     expect(response.headers['content-security-policy']).toContain("script-src 'self'");
     expect(response.headers['cache-control']).toBe('public, max-age=300');
-    expect(response.body).toContain('<main id="main" class="page-backdrop container">');
+    expect(response.body).toContain('<body class="page-backdrop">');
+    expect(response.body).toContain('<main id="main" class="container">');
     expect(response.body).toContain(
-      '<h1 id="hero-heading">Let your players log in with Minecraft</h1>',
+      '<h1 id="hero-heading">Let your players log\u00a0in with Minecraft</h1>',
     );
     expect(response.body).toContain('<ol class="handoff">');
     expect(response.body).toContain('href="/docs/"');
@@ -285,38 +312,43 @@ describe('CraftLogin API server', (): void => {
     expect(response.body).not.toContain('/cape');
     expect(response.body).not.toContain('integration-form');
     expect(response.body).not.toContain('integration-stack');
-    expect(response.body).toContain('<script src="/assets/prompt-copy.js" defer></script>');
-    expect(response.body).toContain('<script src="/assets/method-switch.js" defer></script>');
+    expect(response.body).toContain('<script src="/assets/copy-button.js" defer></script>');
+    expect(response.body).toContain('<script src="/assets/avatar-lookup.js" defer></script>');
 
-    const script = await server.inject({ method: 'GET', url: '/assets/prompt-copy.js' });
+    const script = await server.inject({ method: 'GET', url: '/assets/copy-button.js' });
     expect(script.statusCode).toBe(200);
     expect(script.headers['content-type']).toContain('text/javascript');
     expect(script.body).toContain('navigator.clipboard.writeText');
 
-    const methodSwitch = await server.inject({
-      method: 'GET',
-      url: '/assets/method-switch.js',
-    });
-    expect(methodSwitch.statusCode).toBe(200);
-    expect(methodSwitch.headers['content-type']).toContain('text/javascript');
-    expect(methodSwitch.body).toContain('data-method-panel');
+    const avatarLookup = await server.inject({ method: 'GET', url: '/assets/avatar-lookup.js' });
+    expect(avatarLookup.statusCode).toBe(200);
+    expect(avatarLookup.headers['content-type']).toContain('text/javascript');
+    expect(avatarLookup.body).toContain('data-avatar-lookup');
+
+    const removedScript = await server.inject({ method: 'GET', url: '/assets/method-switch.js' });
+    expect(removedScript.statusCode).toBe(404);
 
     const stylesheet = await server.inject({ method: 'GET', url: '/assets/landing.css' });
     expect(stylesheet.statusCode).toBe(200);
     expect(stylesheet.headers['content-type']).toContain('text/css');
     expect(stylesheet.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
     expect(stylesheet.body).toContain('@font-face');
-    expect(stylesheet.body).toContain('font-family: "Pixeloid Sans"');
+    expect(stylesheet.body).toContain('font-family: "CraftLogin Sans"');
     expect(stylesheet.body).toContain(':focus-visible');
 
     const font = await server.inject({
       method: 'GET',
-      url: '/assets/fonts/pixeloid-sans-3a54c9da.woff2',
+      url: fontRoute(FONT_FILES.sans),
     });
     expect(font.statusCode).toBe(200);
     expect(font.headers['content-type']).toContain('font/woff2');
     expect(font.headers['cache-control']).toBe('public, max-age=31536000, immutable');
     expect(font.rawPayload.subarray(0, 4).toString('ascii')).toBe('wOF2');
+
+    const codeFont = await server.inject({ method: 'GET', url: fontRoute(FONT_FILES.mono) });
+    expect(codeFont.statusCode).toBe(200);
+    expect(codeFont.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+    expect(stylesheet.body).toContain(`url("${fontRoute(FONT_FILES.mono)}")`);
 
     const fontLicense = await server.inject({ method: 'GET', url: '/assets/fonts/OFL.txt' });
     expect(fontLicense.statusCode).toBe(200);
@@ -423,8 +455,10 @@ describe('CraftLogin API server', (): void => {
     expect(manifest.statusCode).toBe(200);
     expect(manifest.headers['content-type']).toContain('application/manifest+json');
     expect(manifest.json()).toMatchObject({
+      background_color: THEME_COLOR,
       name: 'CraftLogin',
       short_name: 'CraftLogin',
+      theme_color: THEME_COLOR,
       icons: [
         { sizes: '192x192', src: '/web-app-manifest-192x192.png' },
         { sizes: '512x512', src: '/web-app-manifest-512x512.png' },
@@ -545,26 +579,24 @@ describe('CraftLogin API server', (): void => {
     expect(response.body).toContain('<main');
     expect(response.body).toContain('<h1 id="verification-heading">');
     expect(response.body).toContain('<noscript>');
-    expect(response.body).toContain('ABCDEFGH.craftlogin.com');
+    expect(response.body).toContain('ABCDEFGH<wbr>.craftlogin.com');
     expect(response.body).toContain('Maps &amp; More');
     expect(response.body).not.toContain('Maps & More</strong>');
     expect(response.body).toContain('verification-badge-verified');
     expect(response.body).toContain('Verified by CraftLogin');
-    expect(response.body).toContain('class="consent-owner"');
     expect(response.body).toContain('by <bdi>VerifiedPlayer</bdi>');
-    expect(response.body).toContain(
-      '/api/avatars/123e4567-e89b-42d3-a456-426614174000/face?size=64&amp;layers=all',
-    );
-    expect(response.body).toContain('This app will receive:');
-    expect(response.body).toContain(
-      'Your Minecraft identity: UUID, username, skin, cape, and avatar (all public data)',
-    );
-    expect(response.body).toContain('This app will never receive:');
+    expect(response.body).toContain('<code><bdi>maps.example</bdi></code>');
+    expect(response.body).toContain('<span>Verified by CraftLogin</span>');
+    expect(response.body).toContain('>2 Jan 2026</time>');
+    expect(response.body).toContain('What this app will receive');
+    expect(response.body).toContain('Minecraft username, UUID and skin');
+    expect(response.body).toContain('What it never receives');
     expect(response.body).toContain('Your Microsoft or Minecraft password');
     expect(response.body).toContain('action="/interaction/interaction-id/abort"');
     expect(response.body).toContain('href="/interaction/interaction-id/microsoft/start"');
-    expect(response.body).toContain('>Sign in with Microsoft</a>');
-    expect(response.body).toContain('>Allow</button>');
+    expect(response.body).toContain('Sign in with Microsoft</strong>');
+    // A verified identity is confirmed on its own screen, never from the method list.
+    expect(response.body).not.toContain('action="/interaction/interaction-id/complete"');
     expect(interactions.expectedIds).toEqual(['interaction-id']);
   });
 
@@ -583,16 +615,24 @@ describe('CraftLogin API server', (): void => {
     expect(response.body).not.toContain('"error"');
   });
 
-  it('renders a friendly expired page instead of an error envelope', async (): Promise<void> => {
+  it('ends an expired interaction with 410 on the page and on the status route', async (): Promise<void> => {
     const interactions = new InteractionStub();
-    interactions.start = (): Promise<never> =>
-      Promise.reject(new ApiError(410, 'interaction_expired', 'expired'));
+    const expired = (): Promise<never> =>
+      Promise.reject(new OAuthInteractionExpiredError('The interaction is gone'));
+    interactions.start = expired;
+    interactions.status = expired;
     const server = await buildServer('test', interactions);
     const response = await server.inject({ method: 'GET', url: '/interaction/expired-id' });
 
     expect(response.statusCode).toBe(410);
-    expect(response.body).toContain('This sign-in request expired');
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).toContain('This sign-in request is no longer active.');
+    expect(response.body).toContain('Go back to the app and start again.');
     expect(response.body).toContain('data-go-back');
+
+    const status = await server.inject({ method: 'GET', url: '/interaction/expired-id/status' });
+    expect(status.statusCode).toBe(410);
+    expect(errorResponseSchema.parse(status.json()).error.code).toBe('interaction_expired');
   });
 
   it('renders the friendly expired page for malformed Microsoft callbacks', async (): Promise<void> => {
@@ -693,19 +733,34 @@ describe('CraftLogin API server', (): void => {
     expect(missing.headers.location).toBe('/interaction/interaction-id');
   });
 
-  it('redirects expired completions back to the friendly interaction page', async (): Promise<void> => {
+  it('returns an unfinished completion to the page with its reason', async (): Promise<void> => {
     const interactions = new InteractionStub();
-    interactions.completion = { status: 'expired' };
     const server = await buildServer('test', interactions);
-    const response = await server.inject({
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      method: 'POST',
-      payload: '',
-      url: '/interaction/interaction-id/complete',
-    });
+    for (const [status, query, message] of [
+      ['expired', '?confirm=expired', english.interaction.confirmation.expired],
+      [
+        'attempts_exhausted',
+        '?confirm=exhausted',
+        english.interaction.confirmation.attemptsExhausted,
+      ],
+    ] as const) {
+      interactions.completion = { status };
+      const response = await server.inject({
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        method: 'POST',
+        payload: '',
+        url: '/interaction/interaction-id/complete',
+      });
 
-    expect(response.statusCode).toBe(303);
-    expect(response.headers.location).toBe('/interaction/interaction-id');
+      expect(response.statusCode).toBe(303);
+      expect(response.headers.location).toBe(`/interaction/interaction-id${query}`);
+      const page = await server.inject({
+        method: 'GET',
+        url: requiredHeader(response, 'location'),
+      });
+      expect(page.body).toContain(message);
+      expect(page.body).toContain('ABCDEFGH<wbr>.craftlogin.com');
+    }
   });
 
   it('completes Microsoft verification with signed state and the shared confirmation screen', async (): Promise<void> => {
@@ -723,7 +778,9 @@ describe('CraftLogin API server', (): void => {
     expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/u);
     expect(authorization.searchParams.get('code_challenge')).toMatch(/^[A-Za-z0-9_-]{43}$/u);
     const setCookie = requiredHeader(started, 'set-cookie');
-    expect(setCookie).toContain('Max-Age=300');
+    // As long as the sign-in request, so a player who needs long at Microsoft can come back.
+    expect(setCookie).toContain(`Max-Age=${INTERACTION_TTL_SECONDS.toString()};`);
+    expect(INTERACTION_TTL_SECONDS).toBe(10 * 60);
     expect(setCookie).toContain('HttpOnly');
     expect(setCookie).toContain('Secure');
     expect(setCookie).toContain('SameSite=Lax');
@@ -753,7 +810,7 @@ describe('CraftLogin API server', (): void => {
     expect(page.body).toContain('VerifiedPlayer');
     expect(page.body).toContain('action="/interaction/interaction-id/not-you"');
     expect(page.body).toContain('action="/interaction/interaction-id/complete"');
-    expect(page.body).not.toContain('method-picker');
+    expect(page.body).not.toContain('data-method-panel');
     expect(page.body).not.toContain('signin-address');
 
     interactions.completion = { status: 'complete', redirectTo: '/oauth2/authorize/resume-id' };
@@ -868,9 +925,11 @@ describe('CraftLogin API server', (): void => {
       url: `/interaction/microsoft/callback?code=microsoft-code&state=${encodeURIComponent(state)}`,
     });
     expect(callback.statusCode).toBe(403);
-    expect(callback.body).toContain('Java Edition ownership not found');
+    expect(callback.body).toContain(
+      'We could not find Minecraft: Java Edition on this Microsoft account.',
+    );
     expect(callback.body).toContain('href="/interaction/interaction-id/microsoft/start"');
-    expect(callback.body).toContain('Microsoft, Xbox Live, XSTS, and Minecraft access tokens');
+    expect(callback.body).toContain('CraftLogin kept nothing from this Microsoft sign-in.');
   });
 
   it('shows the verified identity for explicit confirmation on the shared screen', async (): Promise<void> => {
@@ -884,16 +943,15 @@ describe('CraftLogin API server', (): void => {
     expect(page.headers['content-security-policy']).toContain("default-src 'none'");
     // The confirmation shows the server-verified identity, never a submitted one.
     expect(page.body).toContain('Is this you?');
-    expect(page.body).toContain(`Signed in as`);
-    expect(page.body).toContain('<bdi>VerifiedPlayer</bdi>');
+    expect(page.body).toContain('id="signin-player"><bdi>VerifiedPlayer</bdi></p>');
     expect(page.body).toContain(`/api/avatars/${avatarUuid}/face`);
     expect(page.body).toContain('action="/interaction/interaction-id/complete"');
     expect(page.body).toContain('action="/interaction/interaction-id/not-you"');
     // Method panels stay hidden while the confirmation is up.
-    expect(page.body).not.toContain('method-picker');
+    expect(page.body).not.toContain('data-method-panel');
     expect(page.body).not.toContain('signin-address');
-    expect(page.body).not.toContain('skin-verification');
-    expect(page.body).not.toContain('microsoft-verification');
+    expect(page.body).not.toContain('/microsoft/start');
+    expect(page.body).not.toContain('/skin/start');
     // No in-game code was resolved, so no confirmation input renders.
     expect(page.body).not.toContain('id="confirm-code"');
   });
@@ -952,6 +1010,70 @@ describe('CraftLogin API server', (): void => {
     expect(interactions.submittedCode).toBe('ZZZZ99');
   });
 
+  it('never repeats a confirmation code in a page, a status answer or a log line', async (): Promise<void> => {
+    const lines: string[] = [];
+    const sink = new Writable({
+      write(
+        chunk: Buffer,
+        _encoding: BufferEncoding,
+        callback: (error?: Error | null) => void,
+      ): void {
+        lines.push(chunk.toString());
+        callback();
+      },
+    });
+    const interactions = new InteractionStub();
+    interactions.verifiedPlayer = { uuid: avatarUuid, username: 'VerifiedPlayer' };
+    interactions.requiresConfirmCode = true;
+    interactions.statusValue = {
+      player: interactions.verifiedPlayer,
+      requiresConfirmCode: true,
+      resolvedAt: '2026-09-06T12:00:00.000Z',
+      status: 'verified',
+    };
+    const server = await buildServer(
+      'test',
+      interactions,
+      [],
+      undefined,
+      undefined,
+      undefined,
+      pino({ level: 'trace' }, sink),
+    );
+    const submit = async (): Promise<LightMyRequestResponse> =>
+      await server.inject({
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        method: 'POST',
+        payload: 'code=K7X2QM',
+        url: '/interaction/interaction-id/complete',
+      });
+
+    interactions.completion = { status: 'code_mismatch' };
+    const rejected = await submit();
+    const page = await server.inject({ method: 'GET', url: requiredHeader(rejected, 'location') });
+    const status = await server.inject({
+      method: 'GET',
+      url: '/interaction/interaction-id/status',
+    });
+    interactions.complete = (): Promise<never> => Promise.reject(new Error('storage is down'));
+    const failed = await submit();
+
+    expect(interactions.submittedCode).toBe('K7X2QM');
+    expect(status.json()).toEqual({ status: 'verified' });
+    expect(failed.statusCode).toBe(500);
+    expect(lines.join('')).toContain('API request failed');
+    for (const text of [
+      rejected.body,
+      requiredHeader(rejected, 'location'),
+      page.body,
+      status.body,
+      failed.body,
+      lines.join(''),
+    ]) {
+      expect(text).not.toContain('K7X2QM');
+    }
+  });
+
   it('rejects a malformed confirmation code at the schema boundary', async (): Promise<void> => {
     const interactions = new InteractionStub();
     const server = await buildServer('test', interactions);
@@ -983,8 +1105,8 @@ describe('CraftLogin API server', (): void => {
 
     // The same page now offers the verification methods again.
     const page = await server.inject({ method: 'GET', url: '/interaction/interaction-id' });
-    expect(page.body).toContain('method-picker');
-    expect(page.body).toContain('ABCDEFGH.craftlogin.com');
+    expect(page.body).toContain('data-method-panel="online"');
+    expect(page.body).toContain('ABCDEFGH<wbr>.craftlogin.com');
   });
 
   it('denies the request through the abort endpoint with a client redirect', async (): Promise<void> => {
@@ -1006,13 +1128,6 @@ describe('CraftLogin API server', (): void => {
     const interactions = new InteractionStub();
     const server = await buildServer('test', interactions);
 
-    const malformed = await server.inject({
-      method: 'POST',
-      payload: { username: 'not a minecraft name' },
-      url: '/interaction/interaction-id/skin/start',
-    });
-    expect(malformed.statusCode).toBe(400);
-
     const started = await server.inject({
       method: 'POST',
       payload: { username: 'VerifiedPlayer' },
@@ -1032,9 +1147,8 @@ describe('CraftLogin API server', (): void => {
       userUuid: avatarUuid,
     };
     const page = await server.inject({ method: 'GET', url: '/interaction/interaction-id' });
-    expect(page.body).toContain('Download verification skin');
-    expect(page.body).toContain('modern 64×64');
-    expect(page.body).toContain('slim arms');
+    expect(page.body).toContain('Download marked skin');
+    expect(page.body).toContain('choose the <strong>Slim</strong> model');
     expect(page.body).toContain('data-status-url="/interaction/interaction-id/skin/status"');
 
     const download = await server.inject({
@@ -1051,6 +1165,86 @@ describe('CraftLogin API server', (): void => {
       url: '/interaction/interaction-id/skin/status',
     });
     expect(status.json()).toEqual({ status: 'pending' });
+
+    const discarded = await server.inject({
+      method: 'POST',
+      url: '/interaction/interaction-id/skin/discard',
+    });
+    expect(discarded.statusCode).toBe(303);
+    expect(discarded.headers.location).toBe('/interaction/interaction-id?method=skin');
+    const cleared = await server.inject({
+      method: 'GET',
+      url: '/interaction/interaction-id?method=skin',
+    });
+    expect(cleared.body).toContain('value="skin" data-method-choice checked');
+    expect(cleared.body).toContain('id="skin-username"');
+    expect(new Set(interactions.expectedIds)).toEqual(new Set(['interaction-id']));
+  });
+
+  it('answers every failed skin start with the page and a message in the panel', async (): Promise<void> => {
+    const interactions = new InteractionStub();
+    const server = await buildServer('test', interactions);
+    const start = async (uid: string, username: string): Promise<LightMyRequestResponse> =>
+      await server.inject({
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        method: 'POST',
+        payload: `username=${encodeURIComponent(username)}`,
+        url: `/interaction/${uid}/skin/start`,
+      });
+    const cases = [
+      ['not a name', undefined, 'invalid', english.interaction.skin.errors.invalid],
+      [
+        'Player',
+        new SkinVerificationPlayerNotFoundError('unknown'),
+        'not-found',
+        english.interaction.skin.errors.notFound,
+      ],
+      [
+        'Player',
+        new SkinVerificationResolutionError('down'),
+        'unavailable',
+        english.interaction.skin.errors.unavailable,
+      ],
+      [
+        'Player',
+        new Error('unexpected'),
+        'unavailable',
+        english.interaction.skin.errors.unavailable,
+      ],
+    ] as const;
+    for (const [username, error, problem, message] of cases) {
+      interactions.skinError = error;
+      const response = await start('interaction-id', username);
+      expect(response.statusCode).toBe(303);
+      expect(response.headers.location).toBe(`/interaction/interaction-id?skin=${problem}`);
+      expect(response.body).toBe('');
+      const page = await server.inject({
+        method: 'GET',
+        url: requiredHeader(response, 'location'),
+      });
+      expect(page.body).toContain(`id="skin-error" role="alert">${message}</p>`);
+    }
+    // A rejected name never reached the interaction, and neither did a malformed identifier.
+    expect(interactions.skinUsername).toBe('Player');
+    expect((await start('%3Cb%3E', 'Player')).statusCode).toBe(400);
+
+    // The answer never tells whether an interaction exists: only the identifier in the
+    // address differs, also once the limit is reached.
+    interactions.skinError = new OAuthInteractionStateError('not this browser');
+    const mine = await start('interaction-id', 'Player');
+    interactions.skinError = new OAuthInteractionExpiredError('gone');
+    const other = await start('someone-else', 'Player');
+    expect([mine.statusCode, mine.headers.location]).toEqual([303, '/interaction/interaction-id']);
+    expect([other.statusCode, other.headers.location]).toEqual([303, '/interaction/someone-else']);
+    interactions.skinError = undefined;
+    for (let index = 0; index < skinVerificationStartRateLimit.max; index += 1) {
+      await start('interaction-id', 'Player');
+    }
+    for (const uid of ['interaction-id', 'someone-else']) {
+      const limited = await start(uid, 'Player');
+      expect(limited.statusCode).toBe(303);
+      expect(limited.headers.location).toBe(`/interaction/${uid}?skin=limited`);
+    }
   });
 
   it('returns only verification state and redirects native completion safely', async (): Promise<void> => {
@@ -1083,16 +1277,6 @@ describe('CraftLogin API server', (): void => {
     expect(complete.statusCode).toBe(200);
     expect(complete.body).toContain('http-equiv="refresh"');
     expect(complete.body).toContain('/oauth2/authorize/resume-id');
-
-    interactions.completion = { status: 'expired' };
-    const expired = await server.inject({
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      method: 'POST',
-      payload: '',
-      url: '/interaction/interaction-id/complete',
-    });
-    expect(expired.statusCode).toBe(303);
-    expect(expired.headers.location).toBe('/interaction/interaction-id');
   });
 
   it('authenticates the current-user endpoint and keeps every error in one shape', async (): Promise<void> => {
@@ -1338,8 +1522,8 @@ describe('CraftLogin API server', (): void => {
       url: '/assets/docs.css',
     });
     expect(documentationTheme.statusCode).toBe(200);
-    expect(documentationTheme.body).toContain('font-family: "Pixeloid Sans"');
-    expect(documentationTheme.body).toContain('.docs-shell');
+    expect(documentationTheme.body).toContain('font-family: "CraftLogin Sans"');
+    expect(documentationTheme.body).toContain('.docs-section');
     expect((await development.inject({ method: 'GET', url: '/docs/swagger/' })).statusCode).toBe(
       200,
     );
@@ -1359,6 +1543,9 @@ describe('CraftLogin API server', (): void => {
     expect(privacy.headers['content-security-policy']).toContain("default-src 'none'");
     expect(privacy.body).toContain('Privacy policy');
     expect(privacy.body).toContain('/assets/legal.css');
+    expect(privacy.body).toContain(
+      '<a href="mailto:contact@craftlogin.com">contact@craftlogin.com</a>',
+    );
     expect(privacy.body).not.toContain('<script');
 
     const terms = await production.inject({ method: 'GET', url: '/terms/' });
@@ -1368,8 +1555,30 @@ describe('CraftLogin API server', (): void => {
 
     const legalTheme = await production.inject({ method: 'GET', url: '/assets/legal.css' });
     expect(legalTheme.statusCode).toBe(200);
-    expect(legalTheme.body).toContain('font-family: "Pixeloid Sans"');
+    expect(legalTheme.body).toContain('font-family: "CraftLogin Sans"');
     expect(legalTheme.body).toContain('.legal-page');
+  });
+
+  it('publishes link previews for public pages and never for private ones', async (): Promise<void> => {
+    const previewTag = /property="og:|name="twitter:|rel="canonical"/u;
+    const server = await buildServer('test', new InteractionStub());
+
+    for (const path of ['/', '/docs/', '/privacy', '/terms']) {
+      const { body } = await server.inject({
+        headers: { host: 'attacker.example' },
+        method: 'GET',
+        url: path,
+      });
+      expect(body, path).toContain(`<link rel="canonical" href="https://craftlogin.com${path}">`);
+      expect(body, path).toContain('property="og:image"');
+      expect(body, path).not.toContain('attacker.example');
+    }
+
+    for (const path of ['/account', '/interaction/interaction-id']) {
+      const response = await server.inject({ method: 'GET', url: path });
+      expect(response.headers['content-type'], path).toContain('text/html');
+      expect(response.body, path).not.toMatch(previewTag);
+    }
   });
 
   it('serves versioned application icons and reports clients without one', async (): Promise<void> => {
@@ -1499,6 +1708,15 @@ describe('CraftLogin API server', (): void => {
     expectRateLimited(limitedAuthorize);
     expect(oidcCalls).toBe(tokenRateLimit.max + authorizeRateLimit.max);
 
+    // Opening the sign-out page and confirming it can both leave a session record, so they
+    // share one low budget.
+    for (let index = 0; index < logoutRateLimit.max; index += 1) {
+      const response = await server.inject({ method: 'GET', url: '/oauth2/logout?state=x' });
+      expect(response.statusCode).toBe(200);
+    }
+    expectRateLimited(await server.inject({ method: 'GET', url: '/oauth2/logout?state=x' }));
+    expectRateLimited(await server.inject({ method: 'POST', url: '/oauth2/logout/confirm' }));
+
     for (let index = 0; index < publicOidcRateLimit.max; index += 1) {
       const response = await server.inject({ method: 'GET', url: '/oauth2/jwks' });
       expect(response.statusCode).toBe(200);
@@ -1565,15 +1783,18 @@ describe('CraftLogin API server', (): void => {
     for (const [method, url] of [
       ['GET', `/api/avatars/${avatarUuid}/skin`],
       ['HEAD', `/api/avatars/${avatarUuid}/skin`],
+      ['GET', `/api/avatars/${avatarUuid}/processed-skin`],
       ['GET', `/api/users/${avatarUuid}`],
+      ['HEAD', `/api/users/${avatarUuid}`],
     ] as const) {
-      for (let index = 0; index < 101; index += 1) {
+      for (let index = 0; index < 103; index += 1) {
         statuses.push((await server.inject({ method, url })).statusCode);
       }
     }
 
-    // No route reached its own limit of 120; the 301st lookup exceeds the shared 300.
-    expect(statuses.filter((status): boolean => status === 429)).toEqual([429, 429, 429]);
+    // No route reached its own limit of 120; the 511th lookup exceeds the shared 510.
+    expect(statuses.indexOf(429)).toBe(510);
+    expect(statuses.slice(510)).toEqual([429, 429, 429, 429, 429]);
     const other = await server.inject({
       method: 'GET',
       remoteAddress: '198.51.100.9',
@@ -1581,6 +1802,34 @@ describe('CraftLogin API server', (): void => {
     });
     expect(other.statusCode).toBe(200);
   });
+
+  it('lets an administrator page through lists with a face in every row', async (): Promise<void> => {
+    const server = await buildServer('test', new InteractionStub());
+    const face = async (query: string, remoteAddress = '198.51.100.10'): Promise<number> =>
+      (
+        await server.inject({
+          method: 'GET',
+          remoteAddress,
+          url: `/api/avatars/${avatarUuid}/face?${query}`,
+        })
+      ).statusCode;
+    const pages = 10 * (ADMIN_PAGE_SIZE + 1);
+    for (let index = 0; index < pages; index += 1) {
+      expect(await face('size=32&layers=all')).toBe(200);
+    }
+    // The budget has an end, it belongs to one address, and it covers the other lookups.
+    expect(await face('size=32&layers=all')).toBe(429);
+    expect(await face('size=64')).toBe(429);
+    expect(await face('size=32', '198.51.100.11')).toBe(200);
+
+    // Small faces do not raise the limit of the large ones, however the size is written.
+    for (let index = 0; index < avatarRenderRateLimit.max; index += 1) {
+      expect(await face('size=64', '198.51.100.12')).toBe(200);
+    }
+    expect(await face('size=64', '198.51.100.12')).toBe(429);
+    expect(await face('size=32&size=64', '198.51.100.12')).toBe(429);
+    expect(await face('size=32', '198.51.100.12')).toBe(200);
+  }, 20_000);
 
   async function buildServer(
     nodeEnvironment: 'development' | 'production' | 'test',
@@ -1615,15 +1864,21 @@ describe('CraftLogin API server', (): void => {
             : Promise.reject(new ApiError(401, 'unauthorized', 'Unauthorized')),
       },
       appManager: {
+        countOwned: (): Promise<number> => Promise.resolve(0),
+        countPendingReview: (): Promise<number> => Promise.resolve(0),
         decideVerification: (): Promise<'applied'> => Promise.resolve('applied'),
+        find: (): Promise<undefined> => Promise.resolve(undefined),
         list: (): Promise<[]> => Promise.resolve([]),
+        listAll: () => Promise.resolve({ items: [], page: 1, pageCount: 1, total: 0 }),
+        listPendingReview: () => Promise.resolve({ apps: [], total: 0 }),
+        listSummaries: (): Promise<[]> => Promise.resolve([]),
         remove: (): Promise<boolean> => Promise.resolve(true),
         removeIcon: (): Promise<boolean> => Promise.resolve(true),
-        resetSecret: (): Promise<string | undefined> => Promise.resolve(undefined),
+        resetSecret: () => Promise.resolve({ status: 'unavailable' }),
         setIcon: (): Promise<boolean> => Promise.resolve(true),
         setSkinVerification: (): Promise<boolean> => Promise.resolve(true),
         requestVerification: (): Promise<'applied'> => Promise.resolve('applied'),
-        updateRedirectUris: (): Promise<boolean> => Promise.resolve(true),
+        updateRedirectUris: () => Promise.resolve('changed'),
       },
       apps: {
         register: (input): Promise<RegisteredApp> => {
@@ -1640,8 +1895,12 @@ describe('CraftLogin API server', (): void => {
         },
       },
       clients: {
-        findClient: (): Promise<{ name: string; verified: boolean }> =>
-          Promise.resolve({ name: 'Maps & More', verified: true }),
+        findClient: (): Promise<{ createdAt: Date; name: string; verified: boolean }> =>
+          Promise.resolve({
+            createdAt: new Date('2026-01-02T03:04:05.000Z'),
+            name: 'Maps & More',
+            verified: true,
+          }),
         findClientOwnerUuid: (): Promise<string> =>
           Promise.resolve('123e4567-e89b-42d3-a456-426614174000'),
         isAllowedOrigin: (origin): Promise<boolean> =>
@@ -1654,9 +1913,6 @@ describe('CraftLogin API server', (): void => {
             Promise.reject(new Error('Unexpected refresh-token delete')),
           findMany: (): Promise<never> =>
             Promise.reject(new Error('Unexpected refresh-token list')),
-        },
-        user: {
-          deleteMany: (): Promise<never> => Promise.reject(new Error('Unexpected user delete')),
         },
       },
       developerAuthentication: {
@@ -1680,16 +1936,31 @@ describe('CraftLogin API server', (): void => {
         revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
       },
       developers: {
+        deleteAccount: (): never => {
+          throw new Error('Unexpected account deletion');
+        },
+        block: (): never => {
+          throw new Error('Unexpected developer block');
+        },
+        ensure: (): never => {
+          throw new Error('Unexpected developer registration');
+        },
         find: (): Promise<undefined> => Promise.resolve(undefined),
         grant: (): never => {
           throw new Error('Unexpected developer grant');
         },
-        list: (): Promise<[]> => Promise.resolve([]),
-        revoke: (): never => {
-          throw new Error('Unexpected developer revoke');
+        list: () => Promise.resolve({ items: [], page: 1, pageCount: 1, total: 0 }),
+        previewAccountDeletion: (): never => {
+          throw new Error('Unexpected account deletion preview');
+        },
+        setRole: (): never => {
+          throw new Error('Unexpected developer role change');
         },
         setVerified: (): never => {
           throw new Error('Unexpected developer verification change');
+        },
+        unblock: (): never => {
+          throw new Error('Unexpected developer unblock');
         },
       },
       interactions,
@@ -1752,6 +2023,7 @@ describe('CraftLogin API server', (): void => {
             username: 'VerifiedPlayer',
             uuid: '123e4567-e89b-42d3-a456-426614174000',
           }),
+        findStoredUsernames: () => Promise.resolve(new Map<string, string>()),
       },
     });
     servers.push(server);

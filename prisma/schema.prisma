@@ -50,6 +50,8 @@ model Developer {
   role       DeveloperRole @default(DEVELOPER)
   createdAt  DateTime      @default(now()) @db.Timestamptz(3)
   verifiedAt DateTime?     @db.Timestamptz(3)
+  // Kept after account deletion, so a blocked player cannot return by deleting the account.
+  blockedAt  DateTime?     @db.Timestamptz(3)
   apps       App[]
 }
 

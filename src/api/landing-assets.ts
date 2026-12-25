@@ -2,113 +2,71 @@ import { uiBaseStyles } from './ui/base.js';
 import { uiControlStyles } from './ui/controls.js';
 
 const landingPageStyles = `
-/* Centered hero: headline over the pitch, air before the join-flow handoff. */
 .landing-hero {
   display: grid;
-  gap: var(--s8);
-  padding-block: var(--s8);
+  gap: var(--s6);
+  padding-block: var(--s6) var(--s7);
 }
 
 .landing-hero-head {
   display: grid;
-  gap: var(--s6);
+  gap: var(--s5);
   justify-items: center;
   text-align: center;
 }
 
 .landing-hero h1 {
-  max-width: 26ch;
   font-size: var(--t-3xl);
   line-height: 1.1;
-}
-
-.landing-hero-side {
-  display: grid;
-  gap: var(--s5);
-  justify-items: center;
 }
 
 .landing-lead {
   max-width: 42rem;
   color: var(--muted);
-  font-size: var(--t-lg);
+}
+
+.landing-requirement {
+  color: var(--muted);
+  text-align: center;
 }
 
 .landing-section {
-  padding-block: var(--s8);
+  padding-block: var(--s6);
 }
 
 .section-head {
   display: grid;
   gap: var(--s3);
   justify-items: start;
-  max-width: 40rem;
-  margin-bottom: var(--s6);
+  max-width: 44rem;
+  margin-bottom: var(--s5);
 }
 
 .section-head h2 {
-  font-size: var(--t-2xl);
+  font-size: var(--t-xl);
 }
 
 .section-head p {
   color: var(--muted);
 }
 
-/* Split sections pin the head to a narrow rail beside a wide body. */
-.landing-split {
+/* Short texts side by side, without boxes or lines around them. */
+.column-list {
   display: grid;
-  gap: var(--s6);
-  align-items: start;
-}
-
-.landing-split > .section-head {
-  margin-bottom: 0;
-}
-
-/* The three hero windows are one sequence, so steps share a counter badge
-   with the start-steps list below. */
-.handoff,
-.start-steps {
-  counter-reset: step;
-}
-
-.handoff {
-  --notch: 4px;
-  --notched: polygon(
-    var(--notch) 0,
-    calc(100% - var(--notch)) 0,
-    calc(100% - var(--notch)) var(--notch),
-    100% var(--notch),
-    100% calc(100% - var(--notch)),
-    calc(100% - var(--notch)) calc(100% - var(--notch)),
-    calc(100% - var(--notch)) 100%,
-    var(--notch) 100%,
-    var(--notch) calc(100% - var(--notch)),
-    0 calc(100% - var(--notch)),
-    0 var(--notch),
-    var(--notch) var(--notch)
-  );
-  display: grid;
-  gap: var(--s6);
+  gap: var(--s5);
   padding: 0;
-  margin: 0;
   list-style: none;
 }
 
-.handoff-step {
-  display: grid;
-  gap: var(--s4);
-  min-width: 0;
-}
-
-.handoff-copy {
-  display: grid;
-  gap: var(--s2);
-  align-content: start;
-}
-
-.handoff-copy p {
+.column-list p {
+  margin-top: var(--s1);
   color: var(--muted);
+}
+
+/* The hero windows and the first steps are both sequences, so they share a counter badge. */
+.handoff,
+.start-steps {
+  counter-reset: step;
 }
 
 .handoff-step h3,
@@ -134,6 +92,39 @@ const landingPageStyles = `
   content: counter(step);
 }
 
+.handoff {
+  --notch: 4px;
+  --notched: polygon(
+    var(--notch) 0,
+    calc(100% - var(--notch)) 0,
+    calc(100% - var(--notch)) var(--notch),
+    100% var(--notch),
+    100% calc(100% - var(--notch)),
+    calc(100% - var(--notch)) calc(100% - var(--notch)),
+    calc(100% - var(--notch)) 100%,
+    var(--notch) 100%,
+    var(--notch) calc(100% - var(--notch)),
+    0 calc(100% - var(--notch)),
+    0 var(--notch),
+    var(--notch) var(--notch)
+  );
+  display: grid;
+  gap: var(--s6);
+  padding: 0;
+  list-style: none;
+}
+
+.handoff-step {
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.handoff-copy p {
+  margin-top: var(--s2);
+  color: var(--muted);
+}
+
 .handoff-visual {
   position: relative;
   min-width: 0;
@@ -143,18 +134,19 @@ const landingPageStyles = `
   display: none;
 }
 
-/* Pixel-notched window frames echo the Minecraft GUI tooltip border: a 2px
-   line-strong shell around a clipped inner panel. */
+/* Pixel-notched window frames echo the Minecraft GUI tooltip border: a 2px line-strong
+   shell around a clipped inner panel. The windows are pictures, so nothing in them reacts. */
 .demo-window {
   height: 100%;
   padding: 2px;
+  pointer-events: none;
   background: var(--line-strong);
   clip-path: var(--notched);
 }
 
 .demo-window-inner {
-  display: grid;
-  grid-template-rows: auto 1fr;
+  display: flex;
+  flex-direction: column;
   height: 100%;
   background: var(--surface);
   clip-path: var(--notched);
@@ -172,96 +164,55 @@ const landingPageStyles = `
 
 .demo-body {
   display: grid;
-  gap: var(--s3);
-  align-content: center;
-  min-width: 0;
-  padding: var(--s4);
-}
-
-/* The middle handoff window is a decorative auto-cycling demo: all three
-   method panels stack in one grid cell so switching never changes the window
-   size. The container spans the whole tab-free inner grid and its single row
-   is 1fr, so each panel fills the window like the siblings' bar plus body. */
-.method-panels {
-  display: grid;
-  grid-row: 1 / -1;
-  grid-template-rows: 1fr;
-}
-
-.method-panel {
-  display: grid;
-  grid-area: 1 / 1;
-  grid-template-rows: auto 1fr;
-  min-width: 0;
-}
-
-/* Hidden panels keep their cell so every method shows the same window frame. */
-.method-panel:not([data-active]) {
-  visibility: hidden;
-}
-
-.method-panel-game .demo-body {
-  background: var(--bg);
-}
-
-.demo-skin {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: var(--s2) var(--s3);
-  align-items: center;
-  justify-items: start;
-}
-
-.demo-skin-face {
-  grid-row: span 2;
-  width: 2.5rem;
-  height: 2.5rem;
-  image-rendering: pixelated;
-  border: 2px solid var(--line-strong);
-}
-
-.demo-hint {
-  color: var(--muted);
-  font-size: var(--t-xs);
-}
-
-.demo-button {
-  display: inline-flex;
+  flex: 1;
   gap: var(--s2);
-  align-items: center;
-  justify-content: center;
-  justify-self: center;
-  min-height: var(--control-height);
-  padding: 0.5rem 1rem;
-  color: var(--control-ink);
-  background: var(--control);
-  border: 2px solid var(--control);
-  cursor: default;
+  align-content: center;
+  justify-items: center;
+  padding: var(--s4) var(--s3);
+  text-align: center;
 }
 
 /* Grayscale plus extreme contrast thresholds the stone logo to pure black and white. */
-.demo-button img {
+.demo-body .button img {
   width: 1.5rem;
   height: 1.5rem;
   filter: grayscale(1) contrast(100);
 }
 
-.demo-button-secondary {
-  justify-self: stretch;
-  color: var(--text);
-  background: transparent;
-  border-color: var(--line-strong);
+.demo-body .button {
+  margin-top: var(--s3);
 }
 
-.demo-label {
+.demo-title {
+  font-size: var(--t-lg);
+  font-weight: 700;
+}
+
+.demo-muted {
   color: var(--muted);
+}
+
+.demo-join {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s3) var(--s4) var(--s4);
+}
+
+.demo-join .demo-muted {
   font-size: var(--t-xs);
+}
+
+/* Shown only where the whole address fits beside it. */
+.demo-join .button {
+  display: none;
 }
 
 .demo-field {
   display: flex;
   align-items: center;
-  padding: var(--s2) var(--s3);
+  min-width: 0;
+  min-height: var(--control-height);
+  padding-inline: var(--s3);
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: var(--t-sm);
@@ -271,52 +222,76 @@ const landingPageStyles = `
 
 .demo-typed {
   flex: none;
-  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
 }
 
-.demo-result {
-  display: grid;
-  gap: var(--s2);
-  justify-items: center;
+.demo-kick {
+  gap: var(--s3);
+  background: var(--bg);
+  border-top: 2px solid var(--line-strong);
 }
 
-.demo-result-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2) var(--s3);
-  align-items: center;
-  justify-content: center;
+/* Six squares, as many as the code has characters. Firefox draws a repeating gradient with hard
+   stops as thin strokes, so a plain gradient repeats through its size. */
+.kick-code {
+  display: inline-block;
+  width: 5.75em;
+  height: 0.75em;
+  margin-inline: 0.25em;
+  background: linear-gradient(to right, var(--text) 0.75em, transparent 0.75em) 0 0 / 1em 100%;
 }
 
-.demo-result-face {
-  width: 2.5rem;
-  height: 2.5rem;
+.demo-player {
+  width: 6rem;
+  height: 6rem;
   image-rendering: pixelated;
-  border: 2px solid var(--accent);
 }
 
-.demo-result-status {
+.player-verified {
   display: inline-flex;
   gap: var(--s1);
   align-items: center;
   color: var(--accent);
-  font-size: var(--t-sm);
 }
 
-.demo-result-sub {
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--t-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+@media (max-width: 39.99rem) {
+  /* The first window only repeats its own text, and the join has to be on the first screen. */
+  .handoff-step:first-child .handoff-visual {
+    display: none;
+  }
+
+  .demo-result {
+    grid-template-columns: auto auto;
+    gap: 0 var(--s4);
+    justify-content: center;
+    justify-items: start;
+  }
+
+  .demo-player {
+    grid-row: span 2;
+  }
+
+  .demo-result .demo-title {
+    align-self: end;
+  }
+
+  .demo-result .player-verified {
+    align-self: start;
+  }
 }
 
 @media (min-width: 40rem) {
   .landing-hero h1 {
     font-size: var(--t-4xl);
+  }
+
+  .landing-lead {
+    font-size: var(--t-lg);
+  }
+
+  .section-head h2 {
+    font-size: var(--t-2xl);
   }
 }
 
@@ -328,21 +303,40 @@ const landingPageStyles = `
   }
 }
 
+@media (min-width: 48rem) {
+  .column-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--s6);
+  }
+}
+
 @media (min-width: 64rem) {
+  .landing-hero {
+    gap: var(--s7);
+    padding-block: var(--s7);
+  }
+
   .landing-hero h1 {
     font-size: var(--t-5xl);
   }
 
-  .landing-split {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    gap: var(--s7);
+  .landing-section {
+    padding-block: var(--s7);
   }
 
-  /* Subgrid rows keep all three windows the same height and their captions
-     aligned; each step spans the shared window and caption rows. */
+  .landing-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: var(--s7);
+    align-items: start;
+  }
+
+  /* Subgrid rows keep all three windows the same height and their captions aligned; each
+     step spans the shared window and caption rows. */
   .handoff {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    column-gap: var(--s7);
+    --handoff-gap: var(--s6);
+    grid-template-columns: minmax(0, 5fr) minmax(0, 8fr) minmax(0, 5fr);
+    column-gap: var(--handoff-gap);
     row-gap: var(--s4);
   }
 
@@ -356,33 +350,50 @@ const landingPageStyles = `
     display: block;
     position: absolute;
     top: 50%;
-    left: calc((var(--s7) + 1.5rem) / -2);
+    left: calc((var(--handoff-gap) + 1.5rem) / -2);
     color: var(--muted);
     transform: translateY(-50%);
   }
 }
 
-/* The typed address and the result card are the one animated moment: they
-   only exist when motion is allowed, and settle on the final state. */
+/* Between these widths the side windows are narrower than the button with its logo. */
+@media (min-width: 64rem) and (max-width: 71.99rem) {
+  .demo-body .button img {
+    display: none;
+  }
+}
+
+@media (min-width: 72rem) {
+  .handoff {
+    --handoff-gap: var(--s7);
+  }
+
+  .demo-join {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .demo-join .demo-muted {
+    grid-column: 1 / -1;
+  }
+
+  .demo-join .button {
+    display: inline-flex;
+  }
+}
+
+/* The one animated moment: the address is typed, then the kick arrives, then the player is
+   signed in. It exists only when motion is allowed and settles on the state shown without it. */
 @media (prefers-reduced-motion: no-preference) {
   .demo-typed {
-    animation: demo-typing 1.1s steps(23) 0.5s both;
+    animation: demo-typing 0.7s steps(23) 0.2s backwards;
   }
 
-  /* The caret is a sibling of the clipped text so it never eats into the
-     23ch width; it blinks a few times after typing, then is gone. */
-  .demo-field::after {
-    flex: none;
-    width: 0.55em;
-    height: 1em;
-    margin-left: var(--s1);
-    background: var(--accent);
-    animation: demo-caret 2s steps(1) 0.5s forwards;
-    content: "";
+  .demo-kick > p {
+    animation: demo-appear 0.3s steps(3) 1.1s backwards;
   }
 
-  .demo-result {
-    animation: demo-result-in 0.9s steps(3) 2s backwards;
+  .demo-result > * {
+    animation: demo-appear 0.3s steps(3) 1.7s backwards;
   }
 }
 
@@ -396,34 +407,7 @@ const landingPageStyles = `
   }
 }
 
-@keyframes demo-caret {
-  0% {
-    opacity: 1;
-  }
-
-  62% {
-    opacity: 0;
-  }
-
-  69% {
-    opacity: 1;
-  }
-
-  76% {
-    opacity: 0;
-  }
-
-  83% {
-    opacity: 1;
-  }
-
-  90%,
-  100% {
-    opacity: 0;
-  }
-}
-
-@keyframes demo-result-in {
+@keyframes demo-appear {
   from {
     opacity: 0;
   }
@@ -433,7 +417,7 @@ const landingPageStyles = `
   }
 }
 
-/* Forced-colors has no clip-path art, so the windows get a real border. */
+/* Forced colors drops the clip-path art and the painted squares, so both get real colors. */
 @media (forced-colors: active) {
   .demo-window {
     padding: 0;
@@ -444,193 +428,229 @@ const landingPageStyles = `
     border: 2px solid CanvasText;
     clip-path: none;
   }
-}
 
-.use-rows {
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-
-/* Lines only between rows — no frame around the list itself. */
-.use-row {
-  display: grid;
-  gap: var(--s4);
-  padding-block: var(--s5);
-}
-
-.use-row + .use-row {
-  border-top: 1px solid var(--line);
-}
-
-.use-copy {
-  display: grid;
-  gap: var(--s2);
-}
-
-.use-copy p {
-  color: var(--muted);
-}
-
-.use-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-  align-items: center;
-}
-
-.use-face {
-  width: 1.5rem;
-  height: 1.5rem;
-  image-rendering: pixelated;
-}
-
-.use-tag {
-  padding: 0 var(--s2);
-  font-size: var(--t-xs);
-  border: 1px solid var(--line-strong);
-}
-
-.use-status {
-  display: flex;
-  gap: var(--s2);
-  align-items: center;
-  margin-top: var(--s2);
-  color: var(--accent);
-  font-size: var(--t-sm);
-}
-
-.use-time {
-  color: var(--muted);
-  font-size: var(--t-xs);
-}
-
-.use-message {
-  margin-top: var(--s3);
-}
-
-@media (min-width: 40rem) {
-  .use-row {
-    grid-template-columns: minmax(0, 1fr) 17rem;
-    gap: var(--s5);
-    align-items: center;
+  .kick-code {
+    background-image: linear-gradient(to right, CanvasText 0.75em, transparent 0.75em);
+    forced-color-adjust: none;
   }
 }
 
-/* The claims card pairs a verified player with the exact JSON payload shape. */
-.identity {
+/* The same words twice: only the second author is known. */
+.proof {
   display: grid;
+  gap: var(--s5);
 }
 
-.identity-player {
+.proof-side {
   display: grid;
-  gap: var(--s2);
-  align-content: center;
-  justify-items: center;
-  padding: var(--s5);
-  text-align: center;
+  gap: var(--s4);
+  align-content: start;
 }
 
-.identity-avatar {
-  width: 8rem;
-  height: 8rem;
+.proof-side h3 {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.proof-comment {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--s4);
+  align-items: start;
+}
+
+.player-face,
+.proof-unknown {
+  width: 3rem;
+  height: 3rem;
+}
+
+.player-face {
   image-rendering: pixelated;
 }
 
-.identity-name {
-  font-size: var(--t-xl);
-  font-weight: 700;
+.proof-unknown {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: var(--line);
 }
 
-.identity-verified {
-  color: var(--accent);
-  font-size: var(--t-sm);
+.proof-author {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s4);
 }
 
-/* The check reads as a glyph on the first line, not an icon beside the
-   two-line wrap. */
-.identity-verified .ui-icon {
-  display: inline;
-  width: 1em;
-  height: 1em;
-  margin-right: var(--s1);
-  vertical-align: -0.125em;
+.proof-unverified {
+  color: var(--muted);
 }
 
-.payload-frame {
-  padding: var(--s5);
+.proof + .column-list {
+  margin-top: var(--s6);
+}
+
+@media (min-width: 48rem) {
+  .proof {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0;
+    padding: 0;
+  }
+
+  .proof-side {
+    padding: var(--s5);
+  }
+
+  .proof-side + .proof-side {
+    border-left: 1px solid var(--line);
+  }
+}
+
+/* The claims read as the JSON an application gets, with a plain sentence under every line. */
+.payload,
+.payload code {
   font-family: var(--font-mono);
   font-size: var(--t-sm);
-  background: var(--bg);
-  border-top: 1px solid var(--line);
+}
+
+.payload dl {
+  display: grid;
+  gap: var(--s4);
+  padding-block: var(--s2);
 }
 
 .payload-brace {
   color: var(--muted);
 }
 
-.payload {
-  display: grid;
-  gap: var(--s3);
-  padding-left: 2ch;
-}
-
-.payload-row dt {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2) var(--s4);
-  align-items: baseline;
-  justify-content: space-between;
-}
-
-.payload-row dt code {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
-.payload-scope {
-  flex: none;
-  padding: 0 var(--s2);
+.payload .tok-key {
   color: var(--muted);
-  font-size: var(--t-xs);
-  white-space: nowrap;
-  border: 1px solid var(--line-strong);
+}
+
+.payload-row {
+  display: grid;
 }
 
 .payload-row dd {
-  padding-left: 2ch;
-  margin: 0;
+  display: flex;
+  gap: var(--s4);
+  align-items: center;
   color: var(--muted);
   font-family: var(--font-sans);
+  font-size: var(--t-base);
 }
 
-/* Landing-local token colors: the shared ones are scoped to .code-block. */
-.payload .tok-key {
-  color: var(--control);
+.payload-picture {
+  flex: none;
+  width: 4rem;
+  height: 4rem;
+  image-rendering: pixelated;
 }
 
-.payload .tok-string {
-  color: var(--accent);
-}
-
-@media (min-width: 48rem) {
-  .identity {
-    grid-template-columns: 14rem minmax(0, 1fr);
-  }
-
-  .payload-frame {
-    border-top: 0;
-    border-left: 1px solid var(--line);
+@media (min-width: 40rem) {
+  .payload dl {
+    padding-left: 2ch;
   }
 }
 
-/* The lookup bar reads like the real endpoint: the path prefix is fixed
-   chrome around a borderless input, and the whole box takes the focus ring. */
+@media (min-width: 72rem) {
+  .payload-row {
+    grid-template-columns: 46.5rem minmax(0, 1fr);
+    gap: var(--s5);
+    align-items: center;
+  }
+}
+
+/* Display heights stay on exact skin-texel multiples so the pixelated scaling never blurs a
+   texel edge. */
+.bench-stage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s4) 0;
+  padding: var(--s5) var(--panel-padding);
+  list-style: none;
+}
+
+/* Each cell anchors its render to the bottom, so every figure in a row shares a baseline and
+   the labels line up. */
+.bench-view {
+  display: grid;
+  gap: var(--s2);
+  align-content: end;
+  justify-items: center;
+  min-width: 0;
+}
+
+.bench-view img {
+  width: auto;
+  max-width: 100%;
+  image-rendering: pixelated;
+}
+
+.bench-view img[data-avatar-view="face"] {
+  width: 4rem;
+  height: 4rem;
+}
+
+.bench-view img[data-avatar-view="bust"] {
+  width: 5rem;
+  height: 5rem;
+}
+
+.bench-view img[data-avatar-view="body"],
+.bench-view img[data-avatar-view="side"],
+.bench-view img[data-avatar-view="back"] {
+  height: 6rem;
+  aspect-ratio: 9 / 16;
+  object-fit: cover;
+}
+
+/* Wings spreads wider than a body crop allows, so it letterboxes inside the full column
+   width, still anchored to the shared baseline. */
+.bench-view img[data-avatar-view="wings"] {
+  width: 100%;
+  height: 6rem;
+  object-fit: contain;
+  object-position: bottom;
+}
+
+.bench-view code {
+  color: var(--muted);
+  font-size: var(--t-xs);
+}
+
+@media (min-width: 40rem) {
+  .bench-stage {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+
+  .bench-view img[data-avatar-view="face"] {
+    width: 5rem;
+    height: 5rem;
+  }
+
+  .bench-view img[data-avatar-view="bust"] {
+    width: 6rem;
+    height: 6rem;
+  }
+
+  .bench-view img:is(
+      [data-avatar-view="body"],
+      [data-avatar-view="side"],
+      [data-avatar-view="back"],
+      [data-avatar-view="wings"]
+    ) {
+    height: 8rem;
+  }
+}
+
+/* The lookup reads like the real endpoint: the path prefix is fixed chrome around a
+   borderless input, and the whole box takes the focus ring. */
 .bench-form {
   display: grid;
-  gap: var(--s3);
-  padding: var(--s5);
-  border-bottom: 1px solid var(--line);
+  gap: var(--s2);
+  padding: var(--s4) var(--panel-padding);
+  border-top: 1px solid var(--line);
 }
 
 .bench-url {
@@ -641,7 +661,7 @@ const landingPageStyles = `
 
 .bench-field {
   display: flex;
-  flex: 1 1 18rem;
+  flex: 1 1 14rem;
   align-items: stretch;
   padding-left: 0.75rem;
   font-family: var(--font-mono);
@@ -680,111 +700,22 @@ const landingPageStyles = `
   outline: none;
 }
 
-/* Display heights stay on exact skin-texel multiples so the pixelated
-   scaling never blurs a texel edge. */
-.bench-stage {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: var(--s5);
-  margin: 0;
-  list-style: none;
-}
-
-/* Each cell anchors its render to the bottom, so every figure in a row
-   shares a baseline and the labels line up. */
-.bench-view {
-  display: grid;
-  gap: var(--s2);
-  align-content: end;
-  justify-items: center;
-  min-width: 0;
-}
-
-.bench-view img {
-  align-self: end;
-  width: auto;
-  max-width: 100%;
-  image-rendering: pixelated;
-}
-
-.bench-view img[data-avatar-view="face"] {
-  width: 4rem;
-  height: 4rem;
-}
-
-.bench-view img[data-avatar-view="bust"] {
-  width: 5rem;
-  height: 5rem;
-}
-
-.bench-view img[data-avatar-view="body"],
-.bench-view img[data-avatar-view="side"],
-.bench-view img[data-avatar-view="back"] {
-  height: 6rem;
-  aspect-ratio: 9 / 16;
-  object-fit: cover;
-}
-
-/* Wings spreads wider than a body crop allows, so it letterboxes inside the
-   full column width, still anchored to the shared baseline. */
-.bench-view img[data-avatar-view="wings"] {
-  width: 100%;
-  height: 6rem;
-  object-fit: contain;
-  object-position: bottom;
-}
-
-.bench-view code {
+.bench-caption {
   color: var(--muted);
   font-size: var(--t-xs);
-  text-align: center;
-}
-
-.bench .avatar-credit {
-  padding-inline: var(--s5);
-  margin-top: var(--s3);
-  text-align: left;
-}
-
-.bench {
-  padding-bottom: var(--s4);
-}
-
-@media (min-width: 40rem) {
-  .bench-stage {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
-  .bench-view img[data-avatar-view="face"] {
-    width: 5rem;
-    height: 5rem;
-  }
-
-  .bench-view img[data-avatar-view="bust"] {
-    width: 6rem;
-    height: 6rem;
-  }
-
-  .bench-view img[data-avatar-view="body"],
-  .bench-view img[data-avatar-view="side"],
-  .bench-view img[data-avatar-view="back"] {
-    height: 8rem;
-  }
-
-  .bench-view img[data-avatar-view="wings"] {
-    height: 8rem;
-  }
 }
 
 /* The ledger is the honest list: what CraftLogin stores vs never stores. */
 .ledger {
   display: grid;
-  gap: var(--s6);
+  gap: var(--s5);
 }
 
 .ledger-list {
+  display: grid;
+  gap: var(--s2);
   padding: 0;
-  margin: 0;
+  margin-top: var(--s3);
   list-style: none;
 }
 
@@ -792,8 +723,6 @@ const landingPageStyles = `
   display: flex;
   gap: var(--s3);
   align-items: center;
-  padding-block: var(--s3);
-  border-bottom: 1px solid var(--line);
 }
 
 .ledger-icon {
@@ -810,51 +739,42 @@ const landingPageStyles = `
   }
 }
 
-.start-band {
-  padding: var(--s6);
-}
-
-.start-grid {
-  display: grid;
-  gap: var(--s5);
-}
-
-.start-steps {
-  display: grid;
-  gap: var(--s5);
-  align-content: start;
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-
-.start-steps li {
-  display: grid;
-  gap: var(--s2);
-  align-content: start;
-  justify-items: start;
-}
-
-.start-steps p,
-.agent p {
-  color: var(--muted);
+.start-steps + .landing-actions {
+  margin-block: var(--s5);
 }
 
 .agent {
   display: grid;
-  gap: var(--s3);
-  align-content: start;
-  justify-items: start;
+  gap: var(--s4);
   padding-top: var(--s5);
   border-top: 1px solid var(--line);
 }
 
+.agent-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s3) var(--s5);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.agent p {
+  margin-top: var(--s1);
+  color: var(--muted);
+}
+
+.agent summary {
+  width: fit-content;
+  min-height: var(--control-height);
+  padding-block: var(--s2);
+  cursor: pointer;
+}
+
+.agent summary:hover {
+  color: var(--accent-strong);
+}
+
 .agent .code-block {
-  justify-self: stretch;
-  width: 100%;
-  max-height: 12rem;
-  margin: 0;
-  overflow: auto;
   font-size: var(--t-xs);
   white-space: pre-wrap;
   background: var(--bg);
@@ -862,24 +782,20 @@ const landingPageStyles = `
 
 @media (min-width: 64rem) {
   .start-band {
-    padding: var(--s7);
-  }
-
-  .start-grid {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-  }
-
-  .agent {
-    padding-top: 0;
-    padding-left: var(--s5);
-    border-top: 0;
-    border-left: 1px solid var(--line);
+    padding: var(--s6);
   }
 }
 
-@media (max-width: 40rem) {
-  .landing-section {
-    padding-block: var(--s7);
+/* Two equal buttons: side by side where both labels fit on one line, stacked otherwise. */
+@media (max-width: 39.99rem) {
+  .landing-actions {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+    justify-self: stretch;
+  }
+
+  .landing-hero .landing-actions .button-icon {
+    display: none;
   }
 }
 `;

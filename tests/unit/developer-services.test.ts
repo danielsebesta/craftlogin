@@ -11,10 +11,13 @@ import {
   type ConsoleOidcEndpoints,
 } from '../../src/api/developer-oidc-login.js';
 import {
+  ACCOUNT_CLIENT_ID,
+  ACCOUNT_CLIENT_NAME,
   CONSOLE_CLIENT_ID,
   CONSOLE_CLIENT_NAME,
-  type ConsoleClientStore,
+  ensureAccountClient,
   ensureConsoleClient,
+  type FirstPartyClientStore,
 } from '../../src/developers/console-client.js';
 import {
   resolveDeveloperIdentifier,
@@ -45,17 +48,22 @@ describe('resolveDeveloperIdentifier', (): void => {
   it('canonicalizes a dashed or compact UUID without a lookup', async (): Promise<void> => {
     const offline = players((): Promise<undefined> => Promise.resolve(undefined));
 
-    await expect(resolveDeveloperIdentifier(uuid, offline)).resolves.toBe(uuid);
-    await expect(resolveDeveloperIdentifier(uuid.replaceAll('-', ''), offline)).resolves.toBe(uuid);
+    for (const identifier of [uuid, uuid.replaceAll('-', '')]) {
+      await expect(resolveDeveloperIdentifier(identifier, offline)).resolves.toEqual({ uuid });
+    }
   });
 
-  it('resolves a Minecraft name through the player lookup', async (): Promise<void> => {
+  it('resolves a Minecraft name to the player as Mojang spells it', async (): Promise<void> => {
     const lookup = players((name) =>
-      Promise.resolve(name === 'Notch' ? { username: 'Notch', uuid } : undefined),
+      Promise.resolve(name === 'notch' ? { username: 'Notch', uuid } : undefined),
     );
 
-    await expect(resolveDeveloperIdentifier('Notch', lookup)).resolves.toBe(uuid);
-    await expect(resolveDeveloperIdentifier('  Notch  ', lookup)).resolves.toBe(uuid);
+    for (const identifier of ['notch', '  notch  ']) {
+      await expect(resolveDeveloperIdentifier(identifier, lookup)).resolves.toEqual({
+        username: 'Notch',
+        uuid,
+      });
+    }
   });
 
   it('returns undefined for an unknown name, an empty value, or no lookup', async (): Promise<void> => {
@@ -118,14 +126,14 @@ describe('resolveOwnerProfile', (): void => {
   });
 });
 
-type UpsertOptions = Parameters<ConsoleClientStore['app']['upsert']>[0];
-type UpdateManyOptions = Parameters<ConsoleClientStore['app']['updateMany']>[0];
+type UpsertOptions = Parameters<FirstPartyClientStore['app']['upsert']>[0];
+type UpdateManyOptions = Parameters<FirstPartyClientStore['app']['updateMany']>[0];
 
 describe('ensureConsoleClient', (): void => {
   it('seeds the console atomically by its fixed client id', async (): Promise<void> => {
     const upserts: UpsertOptions[] = [];
     const updates: UpdateManyOptions[] = [];
-    const store: ConsoleClientStore = {
+    const store: FirstPartyClientStore = {
       app: {
         upsert: (options: UpsertOptions): Promise<{ clientId: string; id: string }> => {
           upserts.push(options);
@@ -168,7 +176,7 @@ describe('ensureConsoleClient', (): void => {
   it('adopts an unowned console client for the configured owner', async (): Promise<void> => {
     const ownerUuid = '4a11ca60-63b6-451f-82eb-50119d8e5052';
     const updates: UpdateManyOptions[] = [];
-    const store: ConsoleClientStore = {
+    const store: FirstPartyClientStore = {
       app: {
         upsert: (options: UpsertOptions): Promise<{ clientId: string; id: string }> =>
           Promise.resolve({ clientId: options.create.clientId, id: 'internal-id' }),
@@ -185,6 +193,45 @@ describe('ensureConsoleClient', (): void => {
       data: { ownerUuid },
       where: { id: 'internal-id', ownerUuid: null },
     });
+  });
+});
+
+describe('ensureAccountClient', (): void => {
+  it('seeds a public client without an owner and restores only its fixed values', async (): Promise<void> => {
+    const upserts: UpsertOptions[] = [];
+    const updates: UpdateManyOptions[] = [];
+    const store: FirstPartyClientStore = {
+      app: {
+        upsert: (options: UpsertOptions): Promise<{ clientId: string; id: string }> => {
+          upserts.push(options);
+          return Promise.resolve({ clientId: options.create.clientId, id: 'internal-id' });
+        },
+        updateMany: (options: UpdateManyOptions): Promise<{ count: number }> => {
+          updates.push(options);
+          return Promise.resolve({ count: 1 });
+        },
+      },
+    };
+
+    await ensureAccountClient(store, 'https://craftlogin.com');
+
+    expect(upserts).toHaveLength(1);
+    expect(upserts[0]?.where).toEqual({ clientId: ACCOUNT_CLIENT_ID });
+    expect(upserts[0]?.create).toMatchObject({
+      clientId: ACCOUNT_CLIENT_ID,
+      clientSecretHash: null,
+      name: ACCOUNT_CLIENT_NAME,
+      ownerUuid: null,
+      redirectUris: ['https://craftlogin.com/account/callback'],
+    });
+    expect(upserts[0]?.update).toEqual({
+      name: ACCOUNT_CLIENT_NAME,
+      redirectUris: ['https://craftlogin.com/account/callback'],
+    });
+    // The label is restored only when it was stripped, and nobody ever becomes the owner.
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.where).toEqual({ id: 'internal-id', verifiedAt: null });
+    expect(updates[0]?.data).not.toHaveProperty('ownerUuid');
   });
 });
 
@@ -216,6 +263,9 @@ describe('Developer Console OIDC client', (): void => {
     expect(url.searchParams.get('state')).toBe(transaction.state);
     expect(url.searchParams.get('code_challenge')).toBe(transaction.challenge);
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+
+    const wider = consoleAuthorizeUrl({ ...endpoints, scope: 'openid profile' }, 'state', 'proof');
+    expect(new URL(wider).searchParams.get('scope')).toBe('openid profile');
   });
 
   it('compares callback states in constant time', (): void => {
@@ -345,6 +395,11 @@ class SessionStoreStub {
 
   public revokeByKeyId(keyId: string): Promise<void> {
     this.revoked.push(keyId);
+    return Promise.resolve();
+  }
+
+  public revokeAllForUser(userUuid: string): Promise<void> {
+    this.revoked.push(`every session of ${userUuid}`);
     return Promise.resolve();
   }
 

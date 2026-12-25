@@ -1,10 +1,13 @@
 import { SESSION_ABSOLUTE_TTL_SECONDS } from '../../src/oauth/session-security.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { Redis } from 'ioredis';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { RedisDeveloperSessionStore } from '../../src/developers/session-store.js';
+import {
+  MAX_SESSIONS_PER_PLAYER,
+  RedisDeveloperSessionStore,
+} from '../../src/developers/session-store.js';
 
 const redisUrl = requireRedisUrl();
 
@@ -115,6 +118,182 @@ describe('RedisDeveloperSessionStore', (): void => {
     await store.revokeByKeyId(store.keyIdFor(rotated.sessionId));
     await expect(store.read(rotated.sessionId)).resolves.toBeUndefined();
     await expect(store.listForUser(created.userUuid)).resolves.toEqual([]);
+  });
+
+  describe('session limit per player', (): void => {
+    // Each test has its own keys, so it can count every one of them.
+    const prefixes = (): { readonly index: string; readonly session: string } => {
+      const scope = `${keyPrefix}:${randomUUID()}`;
+      return { index: `${scope}:index`, session: `${scope}:session` };
+    };
+    const newSession = (userUuid: string): Parameters<RedisDeveloperSessionStore['create']>[0] => ({
+      ipReference: 'ip_test',
+      role: 'developer',
+      userAgent: 'Test',
+      userUuid,
+    });
+
+    afterEach((): void => {
+      vi.restoreAllMocks();
+    });
+
+    /** One second passes between two sessions, so their order is certain. */
+    function advanceClock(): void {
+      let now = Date.now() - 60_000;
+      vi.spyOn(Date, 'now').mockImplementation((): number => (now += 1_000));
+    }
+
+    /** Writes sessions the way a version without the limit left them behind, oldest first. */
+    async function seedUnlimited(
+      client: Redis,
+      keys: { readonly index: string; readonly session: string },
+      userUuid: string,
+      count: number,
+    ): Promise<string[]> {
+      const pipeline = client.pipeline();
+      const keyIds = Array.from({ length: count }, (_value, index): string => {
+        const keyId = createHash('sha256').update(`${userUuid}:${index.toString()}`).digest('hex');
+        const issuedAtMilliseconds = Date.now() - (count - index) * 1_000;
+        pipeline.set(
+          `${keys.session}:${keyId}`,
+          JSON.stringify({ ...newSession(userUuid), issuedAtMilliseconds }),
+          'EX',
+          300,
+        );
+        pipeline.sadd(`${keys.index}:${userUuid}`, keyId);
+        return keyId;
+      });
+      await pipeline.exec();
+      return keyIds;
+    }
+
+    /** Passes calls on and notes how many sessions each script removed. */
+    function countRemovals(
+      client: Redis,
+      indexKey: string,
+    ): { readonly redis: Redis; readonly removals: number[] } {
+      const removals: number[] = [];
+      const redis = new Proxy(client, {
+        get: (target, property): unknown =>
+          property === 'eval'
+            ? async (script: string, keyCount: number, ...args: string[]): Promise<unknown> => {
+                const before = await target.scard(indexKey);
+                const result: unknown = await target.eval(script, keyCount, ...args);
+                removals.push(before - (await target.scard(indexKey)));
+                return result;
+              }
+            : Reflect.get(target, property),
+      });
+      return { redis, removals };
+    }
+
+    it('drops the oldest session for a new one', async (): Promise<void> => {
+      const client = requireRedis(redis);
+      const keys = prefixes();
+      const store = new RedisDeveloperSessionStore(client, keys.session, keys.index);
+      const userUuid = randomUUID();
+      const other = await store.create(newSession(randomUUID()));
+      advanceClock();
+
+      const created: string[] = [];
+      for (let index = 0; index < MAX_SESSIONS_PER_PLAYER + 3; index += 1) {
+        created.push((await store.create(newSession(userUuid))).sessionId);
+      }
+
+      const alive = await Promise.all(
+        created.map(async (sessionId) => (await store.read(sessionId)) !== undefined),
+      );
+      expect(alive).toEqual(created.map((_sessionId, index): boolean => index >= 3));
+      const listed = await store.listForUser(userUuid);
+      expect(listed.map((session) => session.sessionKeyId).sort()).toEqual(
+        created
+          .slice(3)
+          .map((sessionId) => store.keyIdFor(sessionId))
+          .sort(),
+      );
+      await expect(store.read(other.sessionId)).resolves.toBeDefined();
+    });
+
+    it('holds for sign-ins at the same moment', async (): Promise<void> => {
+      const client = requireRedis(redis);
+      const keys = prefixes();
+      const store = new RedisDeveloperSessionStore(client, keys.session, keys.index);
+      const userUuid = randomUUID();
+
+      await Promise.all(
+        Array.from({ length: 80 }, async () => await store.create(newSession(userUuid))),
+      );
+
+      expect(await client.keys(`${keys.session}:*`)).toHaveLength(MAX_SESSIONS_PER_PLAYER);
+      expect(await client.scard(`${keys.index}:${userUuid}`)).toBe(MAX_SESSIONS_PER_PLAYER);
+    });
+
+    it('does not count sessions that already ended', async (): Promise<void> => {
+      const client = requireRedis(redis);
+      const keys = prefixes();
+      const store = new RedisDeveloperSessionStore(client, keys.session, keys.index);
+      const userUuid = randomUUID();
+      const create = async (): Promise<string> =>
+        (await store.create(newSession(userUuid))).sessionId;
+      const kept = await create();
+      const ended = await Promise.all(Array.from({ length: MAX_SESSIONS_PER_PLAYER - 1 }, create));
+      await client.del(...ended.map((id) => `${keys.session}:${store.keyIdFor(id)}`));
+
+      await Promise.all(Array.from({ length: MAX_SESSIONS_PER_PLAYER - 1 }, create));
+
+      await expect(store.read(kept)).resolves.toBeDefined();
+      await expect(store.listForUser(userUuid)).resolves.toHaveLength(MAX_SESSIONS_PER_PLAYER);
+    });
+
+    it('reduces an index from before the limit to the newest sessions, in small steps', async (): Promise<void> => {
+      const client = requireRedis(redis);
+      const keys = prefixes();
+      const userUuid = randomUUID();
+      const keyIds = await seedUnlimited(client, keys, userUuid, 1_500);
+      const { redis: counted, removals } = countRemovals(client, `${keys.index}:${userUuid}`);
+      const store = new RedisDeveloperSessionStore(counted, keys.session, keys.index);
+
+      const listed = await store.listForUser(userUuid);
+
+      expect(listed.map((session) => session.sessionKeyId).sort()).toEqual(
+        keyIds.slice(-MAX_SESSIONS_PER_PLAYER).sort(),
+      );
+      expect(removals.length).toBeGreaterThan(10);
+      expect(Math.max(...removals)).toBeLessThanOrEqual(100);
+      expect(await client.keys(`${keys.session}:*`)).toHaveLength(MAX_SESSIONS_PER_PLAYER);
+    });
+
+    it('lists every live session of an index that holds mostly ended ones', async (): Promise<void> => {
+      const client = requireRedis(redis);
+      const keys = prefixes();
+      const userUuid = randomUUID();
+      const keyIds = await seedUnlimited(client, keys, userUuid, 130);
+      const [live = '', ...ended] = keyIds;
+      await client.del(...ended.map((keyId) => `${keys.session}:${keyId}`));
+      const store = new RedisDeveloperSessionStore(client, keys.session, keys.index);
+
+      const listed = await store.listForUser(userUuid);
+
+      expect(listed.map((session) => session.sessionKeyId)).toEqual([live]);
+    });
+
+    it('ends every session of one player in small steps', async (): Promise<void> => {
+      const client = requireRedis(redis);
+      const keys = prefixes();
+      const userUuid = randomUUID();
+      const otherUuid = randomUUID();
+      await seedUnlimited(client, keys, userUuid, 1_000);
+      const [otherKeyId = ''] = await seedUnlimited(client, keys, otherUuid, 1);
+      const { redis: counted, removals } = countRemovals(client, `${keys.index}:${userUuid}`);
+
+      await new RedisDeveloperSessionStore(counted, keys.session, keys.index).revokeAllForUser(
+        userUuid,
+      );
+
+      expect(await client.keys(`${keys.session}:*`)).toEqual([`${keys.session}:${otherKeyId}`]);
+      expect(await client.exists(`${keys.index}:${userUuid}`)).toBe(0);
+      expect(Math.max(...removals)).toBeLessThanOrEqual(100);
+    });
   });
 });
 

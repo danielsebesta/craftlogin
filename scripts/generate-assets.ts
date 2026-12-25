@@ -1,6 +1,11 @@
+import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createCanvas, loadImage, type Image } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts, loadImage, type Image } from '@napi-rs/canvas';
+
+import { SHARE_CARD, THEME_COLOR } from '../src/api/ui/document.js';
+import { FONT_FILES } from '../src/api/ui/fonts.js';
+import { english } from '../src/locales/en.js';
 
 interface PngEntry {
   readonly buffer: Buffer;
@@ -154,6 +159,77 @@ function renderResized(
   };
 }
 
+const CARD_FONT = 'CraftLogin card headline';
+// The font draws nine cells per em, so only multiples of nine keep its pixels whole.
+const CARD_FONT_SIZE = 72;
+const CARD_LINE_HEIGHT = 88;
+const CARD_FIRST_BASELINE = 312;
+// --text in src/api/ui/tokens.ts.
+const CARD_TEXT_COLOR = '#e9ece9';
+const CARD_TITLE = { height: 97, width: 640, y: 88 } as const;
+const CARD_TILE_SIZE = 60;
+const BACKDROP_TILE_SIZE = 26;
+// Opacity of each tile row, counted from the bottom edge.
+const CARD_TILE_ROWS = [0.6, 0.34, 0.12] as const;
+
+// The link preview: the wordmark and a headline above a strip of the site's backdrop tiles.
+function renderShareCard(titleImage: Image, backdropImage: Image): Buffer {
+  const { height, width } = SHARE_CARD;
+  const canvas = createCanvas(width, height);
+  const context = canvas.getContext('2d');
+
+  // The backdrop is densest in its first row, so it is flipped to put that row on the bottom edge.
+  const tileScale = CARD_TILE_SIZE / BACKDROP_TILE_SIZE;
+  context.save();
+  context.translate(0, height);
+  context.scale(1, -1);
+  context.imageSmoothingEnabled = false;
+  context.drawImage(
+    backdropImage,
+    0,
+    0,
+    backdropImage.width * tileScale,
+    backdropImage.height * tileScale,
+  );
+  context.restore();
+
+  // Hard colour stops give every row one flat opacity and erase everything above the strip.
+  const stripHeight = CARD_TILE_ROWS.length * CARD_TILE_SIZE;
+  const fade = context.createLinearGradient(0, height, 0, height - stripHeight);
+  CARD_TILE_ROWS.forEach((opacity, row): void => {
+    const color = `rgba(0, 0, 0, ${opacity.toString()})`;
+    fade.addColorStop(row / CARD_TILE_ROWS.length, color);
+    fade.addColorStop((row + 1) / CARD_TILE_ROWS.length, color);
+  });
+  fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  context.globalCompositeOperation = 'destination-in';
+  context.fillStyle = fade;
+  context.fillRect(0, 0, width, height);
+  context.globalCompositeOperation = 'destination-over';
+  context.fillStyle = THEME_COLOR;
+  context.fillRect(0, 0, width, height);
+
+  context.globalCompositeOperation = 'source-over';
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(
+    titleImage,
+    (width - CARD_TITLE.width) / 2,
+    CARD_TITLE.y,
+    CARD_TITLE.width,
+    CARD_TITLE.height,
+  );
+
+  context.fillStyle = CARD_TEXT_COLOR;
+  context.font = `bold ${CARD_FONT_SIZE.toString()}px "${CARD_FONT}"`;
+  english.share.headline.forEach((line, index): void => {
+    const left = Math.round((width - context.measureText(line).width) / 2);
+    context.fillText(line, left, CARD_FIRST_BASELINE + index * CARD_LINE_HEIGHT);
+  });
+
+  return canvas.toBuffer('image/png');
+}
+
 export async function generateAssets(options?: {
   readonly outputDir?: string;
   readonly smallTitlePath?: string;
@@ -165,10 +241,15 @@ export async function generateAssets(options?: {
   const outputDir = options?.outputDir ?? publicDir;
 
   process.stdout.write('Loading source images...\n');
-  const [smallTitleImg, titleImg] = await Promise.all([
+  const [smallTitleImg, titleImg, backdropImg] = await Promise.all([
     loadImage(smallTitlePath),
     loadImage(titlePath),
+    loadImage(resolve(publicDir, 'grid-fade.svg')),
   ]);
+  const cardFontPath = resolve(publicDir, 'fonts', FONT_FILES.sansBold);
+  if (GlobalFonts.registerFromPath(cardFontPath, CARD_FONT) === null) {
+    throw new Error(`Cannot load the font ${cardFontPath}`);
+  }
   process.stdout.write(
     `Small title dimensions: ${smallTitleImg.width.toString()}x${smallTitleImg.height.toString()}\n`,
   );
@@ -263,6 +344,17 @@ export async function generateAssets(options?: {
   process.stdout.write(
     `Wrote brand-icon 512/192 (PNG 512: ${brandIcon.png.length.toString()}b, 192: ${brandIconSmall.png.length.toString()}b)\n`,
   );
+
+  const shareCard = renderShareCard(titleImg, backdropImg);
+  const shareCardHash = createHash('sha256').update(shareCard).digest('hex').slice(0, 8);
+  const shareCardFile = `share-card-${shareCardHash}.png`;
+  await writeFile(resolve(outputDir, shareCardFile), shareCard);
+  process.stdout.write(`Wrote ${shareCardFile} (${shareCard.length.toString()}b)\n`);
+  if (shareCardFile !== SHARE_CARD.file) {
+    process.stdout.write(
+      `The share card changed: set SHARE_CARD.file in src/api/ui/document.ts to ${shareCardFile} and delete ${SHARE_CARD.file}.\n`,
+    );
+  }
 
   process.stdout.write('Asset generation complete.\n');
 }

@@ -1,19 +1,27 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { FastifyError, FastifyInstance, FastifyReply } from 'fastify';
 
 import { english } from '../locales/en.js';
+import { getErrorKind } from '../logging/error-kind.js';
 import type { MinecraftPlayerLookup } from '../mojang/client.js';
 import type {
+  AnsweredOAuthInteraction,
   OAuthInteractionAbortion,
   OAuthInteractionCompletion,
   PendingOAuthInteraction,
 } from '../oauth/interaction-service.js';
-import { OAuthInteractionStateError } from '../oauth/interaction-gateway.js';
+import {
+  OAuthInteractionExpiredError,
+  OAuthInteractionStateError,
+} from '../oauth/interaction-gateway.js';
 import { VerificationStateError } from '../verification/redis-verification-store.js';
-import { renderInteractionErrorPage, type InteractionErrorKind } from './interaction-error-page.js';
+import { renderInteractionErrorPage } from './interaction-error-page.js';
 import type { VerificationStatus } from '../verification/types.js';
-import type { SkinVerificationChallenge } from '../verification/redis-skin-verification-store.js';
+import {
+  SkinVerificationStateError,
+  type SkinVerificationChallenge,
+} from '../verification/redis-skin-verification-store.js';
 import {
   SkinVerificationPlayerNotFoundError,
   SkinVerificationResolutionError,
@@ -21,7 +29,12 @@ import {
 import { renderAutoForwardPage } from './auto-forward-page.js';
 import { ApiError } from './errors.js';
 import { interactionScript, interactionStyles } from './interaction-assets.js';
-import { renderInteractionPage, type InteractionOwner } from './interaction-page.js';
+import {
+  renderInteractionPage,
+  type InteractionOwner,
+  type InteractionPageInput,
+  type SkinProblem,
+} from './interaction-page.js';
 import { PAGE_CONTENT_SECURITY_POLICY } from './page-csp.js';
 import {
   interactionPageRateLimit,
@@ -36,6 +49,7 @@ import {
   interactionNotYouRouteSchema,
   interactionPageRouteSchema,
   interactionStatusRouteSchema,
+  skinVerificationDiscardRouteSchema,
   skinVerificationDownloadRouteSchema,
   skinVerificationLookupRouteSchema,
   skinVerificationStartRouteSchema,
@@ -55,7 +69,9 @@ interface SkinVerificationLookupQuery {
 }
 
 interface InteractionPageQuery {
-  readonly confirm?: string;
+  readonly confirm?: NonNullable<InteractionPageInput['confirmProblem']>;
+  readonly method?: NonNullable<InteractionPageInput['selectedMethod']>;
+  readonly skin?: SkinProblem;
 }
 
 interface InteractionCompletionBody {
@@ -77,7 +93,7 @@ export interface ApiInteractionService {
     request: IncomingMessage,
     response: ServerResponse,
     expectedInteractionId?: string,
-  ): Promise<PendingOAuthInteraction>;
+  ): Promise<AnsweredOAuthInteraction | PendingOAuthInteraction>;
   resetVerification(
     request: IncomingMessage,
     response: ServerResponse,
@@ -124,9 +140,16 @@ export interface ApiInteractionService {
     username: string,
     expectedInteractionId?: string,
   ): Promise<unknown>;
+  discardSkin?(
+    request: IncomingMessage,
+    response: ServerResponse,
+    expectedInteractionId?: string,
+  ): Promise<void>;
 }
 
 export interface ClientDirectoryEntry {
+  /** Registration time, shown to players as the age of the application. */
+  readonly createdAt?: Date;
   /** Current application icon version, absent when the client has no icon. */
   readonly iconHash?: string;
   readonly name: string;
@@ -164,7 +187,7 @@ export function registerInteractionRoutes(
       schema: interactionPageRouteSchema,
     },
     async (request, reply): Promise<void> => {
-      let interaction: PendingOAuthInteraction;
+      let interaction: AnsweredOAuthInteraction | PendingOAuthInteraction;
       try {
         interaction = await options.interactions.start(request.raw, reply.raw, request.params.uid);
       } catch (error: unknown) {
@@ -172,6 +195,10 @@ export function registerInteractionRoutes(
           return;
         }
         throw error;
+      }
+      if (interaction.kind === 'answered') {
+        await sendForwardPage(reply, interaction.redirectTo);
+        return;
       }
       const client = await options.clients.findClient(interaction.clientId);
       const appName = client?.name ?? interaction.clientId;
@@ -186,6 +213,7 @@ export function registerInteractionRoutes(
       setInteractionHeaders(reply);
       await reply.type('text/html; charset=utf-8').send(
         renderInteractionPage({
+          ...(client?.createdAt === undefined ? {} : { appActiveSince: client.createdAt }),
           appName,
           ...(client?.iconHash === undefined
             ? {}
@@ -197,9 +225,7 @@ export function registerInteractionRoutes(
           interactionId: interaction.interactionId,
           minecraftBaseDomain: options.minecraftBaseDomain,
           kind: interaction.kind,
-          ...(interaction.redirectHost === undefined
-            ? {}
-            : { redirectHost: interaction.redirectHost }),
+          redirectHost: interaction.redirectHost,
           ...(account === undefined ? {} : { accountName: account.username }),
           ...(interaction.accountId === undefined
             ? {}
@@ -212,7 +238,9 @@ export function registerInteractionRoutes(
             ? {}
             : { verifiedPlayer: interaction.verifiedPlayer }),
           ...(interaction.requiresConfirmCode === true ? { requiresConfirmCode: true } : {}),
-          ...(request.query.confirm === 'incorrect' ? { confirmCodeError: true } : {}),
+          ...(request.query.confirm === undefined ? {} : { confirmProblem: request.query.confirm }),
+          ...(request.query.method === undefined ? {} : { selectedMethod: request.query.method }),
+          ...(request.query.skin === undefined ? {} : { skinProblem: request.query.skin }),
           ...(interaction.skinChallenge === undefined
             ? {}
             : { skinChallenge: interaction.skinChallenge }),
@@ -264,8 +292,7 @@ export function registerInteractionRoutes(
         }
         throw error;
       }
-      setInteractionHeaders(reply);
-      await reply.type('text/html; charset=utf-8').send(renderAutoForwardPage(abortion.redirectTo));
+      await sendForwardPage(reply, abortion.redirectTo);
     },
   );
 
@@ -273,40 +300,63 @@ export function registerInteractionRoutes(
     '/interaction/:uid/skin/start',
     {
       config: { rateLimit: skinVerificationStartRateLimit },
+      // A browser form posts here, so every failure returns to the page, including a rejected
+      // username and an exhausted limit, which never reach the handler. The answer depends
+      // only on the submitted form, never on whether some other interaction exists.
+      errorHandler: (error, request, reply): void => {
+        if (error.validationContext === 'params') {
+          throw error;
+        }
+        const pageUrl = interactionPageUrl(request.params.uid);
+        const problem = skinProblemOf(error);
+        if (problem === undefined && isInteractionClientError(error)) {
+          void reply.redirect(pageUrl, 303);
+          return;
+        }
+        if (problem === undefined) {
+          request.log.error(
+            { errorKind: getErrorKind(error), requestId: request.id },
+            'Skin verification start failed',
+          );
+        }
+        void reply.redirect(`${pageUrl}?skin=${problem ?? 'unavailable'}`, 303);
+      },
       schema: skinVerificationStartRouteSchema,
     },
     async (request, reply): Promise<void> => {
       if (options.interactions.startSkin === undefined) {
         throw new ApiError(501, 'internal_error', english.api.errors.internal);
       }
+      await options.interactions.startSkin(
+        request.raw,
+        reply.raw,
+        request.body.username,
+        request.params.uid,
+      );
+      await reply.redirect(interactionPageUrl(request.params.uid), 303);
+    },
+  );
+
+  server.post<{ Params: InteractionParams }>(
+    '/interaction/:uid/skin/discard',
+    {
+      config: { rateLimit: interactionPageRateLimit },
+      schema: skinVerificationDiscardRouteSchema,
+    },
+    async (request, reply): Promise<void> => {
+      if (options.interactions.discardSkin === undefined) {
+        throw new ApiError(501, 'internal_error', english.api.errors.internal);
+      }
       try {
-        await options.interactions.startSkin(
-          request.raw,
-          reply.raw,
-          request.body.username,
-          request.params.uid,
-        );
+        await options.interactions.discardSkin(request.raw, reply.raw, request.params.uid);
       } catch (error: unknown) {
         if (isInteractionClientError(error)) {
           await reply.redirect(interactionPageUrl(request.params.uid), 303);
           return;
         }
-        if (error instanceof SkinVerificationPlayerNotFoundError) {
-          throw new ApiError(404, 'not_found', english.api.errors.minecraftPlayerNotFound, {
-            cause: error,
-          });
-        }
-        if (error instanceof SkinVerificationResolutionError) {
-          throw new ApiError(
-            503,
-            'service_unavailable',
-            english.api.errors.minecraftSkinUnavailable,
-            { cause: error },
-          );
-        }
         throw error;
       }
-      await reply.redirect(`/interaction/${encodeURIComponent(request.params.uid)}`, 303);
+      await reply.redirect(`${interactionPageUrl(request.params.uid)}?method=skin`, 303);
     },
   );
 
@@ -504,22 +554,14 @@ export function registerInteractionRoutes(
         }
         throw error;
       }
-      if (completion.status === 'expired') {
-        await reply.redirect(interactionPageUrl(request.params.uid), 303);
-        return;
-      }
-      if (completion.status === 'code_mismatch') {
-        await reply.redirect(`${interactionPageUrl(request.params.uid)}?confirm=incorrect`, 303);
-        return;
-      }
       if (completion.status === 'complete') {
-        setInteractionHeaders(reply);
-        await reply
-          .type('text/html; charset=utf-8')
-          .send(renderAutoForwardPage(completion.redirectTo));
+        await sendForwardPage(reply, completion.redirectTo);
         return;
       }
-      await reply.redirect(`/interaction/${encodeURIComponent(request.params.uid)}`, 303);
+      await reply.redirect(
+        `${interactionPageUrl(request.params.uid)}${COMPLETION_QUERIES[completion.status]}`,
+        303,
+      );
     },
   );
 
@@ -547,8 +589,7 @@ export function registerInteractionRoutes(
         }
         throw error;
       }
-      setInteractionHeaders(reply);
-      await reply.type('text/html; charset=utf-8').send(renderAutoForwardPage(result.redirectTo));
+      await sendForwardPage(reply, result.redirectTo);
     },
   );
 
@@ -571,6 +612,14 @@ export function registerInteractionRoutes(
   );
 }
 
+// The page turns these into a sentence, so a player sees why the code did not finish sign-in.
+const COMPLETION_QUERIES = {
+  attempts_exhausted: '?confirm=exhausted',
+  code_mismatch: '?confirm=incorrect',
+  expired: '?confirm=expired',
+  pending: '',
+} as const satisfies Record<Exclude<OAuthInteractionCompletion['status'], 'complete'>, string>;
+
 // Publisher identity is decorative; a failed Mojang lookup degrades to a short UUID.
 async function resolveOwner(
   players: MinecraftPlayerLookup | undefined,
@@ -582,46 +631,54 @@ async function resolveOwner(
   } catch {
     name = undefined;
   }
-  return {
-    avatarUrl: `/api/avatars/${encodeURIComponent(ownerUuid)}/face?size=64&layers=all`,
-    name: name ?? `${ownerUuid.slice(0, 8)}…`,
-  };
+  return { name: name ?? `${ownerUuid.slice(0, 8)}…` };
+}
+
+function skinProblemOf(error: FastifyError): SkinProblem | undefined {
+  if (error instanceof SkinVerificationPlayerNotFoundError) {
+    return 'not-found';
+  }
+  if (
+    error instanceof SkinVerificationResolutionError ||
+    error instanceof SkinVerificationStateError
+  ) {
+    return 'unavailable';
+  }
+  if (error.statusCode === 429) {
+    return 'limited';
+  }
+  return error.statusCode !== undefined && error.statusCode < 500 ? 'invalid' : undefined;
 }
 
 // Browser posts never see raw JSON: expired interactions become a friendly
 // page or a redirect; unexpected failures reach the centralized JSON handler.
 export function isInteractionClientError(error: unknown): boolean {
-  if (error instanceof ApiError) {
-    return (
-      error.code === 'bad_request' ||
-      error.code === 'interaction_expired' ||
-      error.code === 'interaction_invalid'
-    );
-  }
-  return error instanceof OAuthInteractionStateError || error instanceof VerificationStateError;
+  return (
+    error instanceof OAuthInteractionStateError ||
+    error instanceof VerificationStateError ||
+    error instanceof SkinVerificationStateError
+  );
 }
 
 function interactionPageUrl(uid: string): string {
   return `/interaction/${encodeURIComponent(uid)}`;
 }
 
+async function sendForwardPage(reply: FastifyReply, targetUrl: string): Promise<void> {
+  setInteractionHeaders(reply);
+  await reply.type('text/html; charset=utf-8').send(renderAutoForwardPage(targetUrl));
+}
+
 async function sendInteractionErrorPage(reply: FastifyReply, error: unknown): Promise<boolean> {
-  let kind: InteractionErrorKind | undefined;
-  let statusCode = 404;
-  if (error instanceof ApiError && error.code === 'interaction_expired') {
-    kind = 'expired';
-    statusCode = 410;
-  } else if (isInteractionClientError(error)) {
-    kind = 'invalid';
-  }
-  if (kind === undefined) {
+  if (!isInteractionClientError(error)) {
     return false;
   }
+  const expired = error instanceof OAuthInteractionExpiredError;
   setInteractionHeaders(reply);
   await reply
-    .status(statusCode)
+    .status(expired ? 410 : 404)
     .type('text/html; charset=utf-8')
-    .send(renderInteractionErrorPage(kind));
+    .send(renderInteractionErrorPage(expired ? 'expired' : 'invalid'));
   return true;
 }
 

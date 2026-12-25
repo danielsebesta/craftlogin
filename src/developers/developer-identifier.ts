@@ -1,14 +1,20 @@
 import type { MinecraftPlayerLookup } from '../mojang/client.js';
 import { canonicalMinecraftUuid } from '../mojang/uuid.js';
 
+export interface ResolvedDeveloper {
+  /** Known when the identifier was a name. */
+  readonly username?: string;
+  readonly uuid: string;
+}
+
 export async function resolveDeveloperIdentifier(
   identifier: string,
   players?: MinecraftPlayerLookup,
-): Promise<string | undefined> {
+): Promise<ResolvedDeveloper | undefined> {
   const trimmed = identifier.trim();
   const canonical = canonicalMinecraftUuid(trimmed);
   if (canonical !== undefined) {
-    return canonical;
+    return { uuid: canonical };
   }
   if (players === undefined || trimmed.length === 0) {
     return undefined;
@@ -16,7 +22,7 @@ export async function resolveDeveloperIdentifier(
   // Granting access by a cached name could reach the player who held it before a rename.
   const lookup = players.findFreshProfileByName?.(trimmed) ?? players.findProfileByName(trimmed);
   const profile = await lookup.catch((): undefined => undefined);
-  return profile?.uuid;
+  return profile === undefined ? undefined : { username: profile.username, uuid: profile.uuid };
 }
 
 export interface OwnerProfile {

@@ -4,6 +4,7 @@ import type { Adapter, AdapterPayload } from 'oidc-provider';
 import { errors } from 'oidc-provider';
 import { z } from 'zod';
 
+import { FIRST_PARTY_CLIENT_IDS } from '../developers/console-client.js';
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
 import { english } from '../locales/en.js';
 import { authenticatedMinecraftPlayerSchema } from '../verification/types.js';
@@ -72,10 +73,17 @@ export class PostgresClientAdapter implements Adapter {
         clientId: true,
         clientSecretHash: true,
         name: true,
+        owner: { select: { blockedAt: true } },
         redirectUris: true,
       },
     });
-    if (record === null) {
+    // Every authorization and token check resolves the client, so a blocked developer's
+    // applications stop here. First-party clients are shared, so a block must not stop them.
+    if (
+      record === null ||
+      (!FIRST_PARTY_CLIENT_IDS.includes(record.clientId) &&
+        (record.owner?.blockedAt ?? null) !== null)
+    ) {
       return undefined;
     }
 

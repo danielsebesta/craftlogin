@@ -36,12 +36,14 @@ Keep modules small and organized by responsibility:
 - `src/oauth/` owns `oidc-provider` configuration, custom interactions, standards-compliant client
   metadata, and provider adapters. Never implement authorization or token protocols by hand.
 - `src/api/` owns Fastify setup, schemas, HTTP routes, the verification page/status endpoint, API
-  authentication, centralized errors, OpenAPI generation, and development-only Swagger UI.
-- `src/developers/` owns the UUID allowlist, developer/admin roles, OAuth-client ownership, manual
-  developer/application verification labels, the seeded first-party Developer Console OAuth client,
-  and opaque Redis-backed console sessions. The console authenticates through the standard
-  authorization flow like any other client; parallel console login routes or interaction hooks are
-  forbidden.
+  authentication, centralized errors, OpenAPI generation, and development-only Swagger UI. The
+  Developer Console is split by page and route group in `src/api/console/`, with
+  `registerDeveloperRoutes` as its only entry. Shared page parts live in `src/api/ui/`.
+- `src/developers/` owns developer records and blocks, developer/admin roles, OAuth-client
+  ownership, manual developer/application verification labels, the seeded first-party OAuth clients
+  for the Developer Console and the account page, and opaque Redis-backed console sessions. Both
+  clients authenticate through the standard authorization flow like any other client; parallel login
+  routes or interaction hooks are forbidden.
 - `src/verification/` owns the shared atomic interaction resolution and the one-shot Microsoft, Xbox
   Live, XSTS, and Minecraft Services verification client. Token-bearing HTTP modules must not import
   or receive Redis, Prisma, repositories, or caches.
@@ -55,12 +57,15 @@ refresh-token records, and any durable `oidc-provider` adapter state. Redis owns
 verification records and ephemeral provider state where atomic expiry and consumption are required.
 Do not duplicate provider-managed authorization codes or access tokens in ad hoc application tables.
 
-Verification records use a Redis state machine: `pending` → `processing` → `verified` →
-`finalizing`. Lua claims give exactly one authenticated Minecraft connection and exactly one OIDC
+Verification records use a Redis state machine: `pending` → `processing` → `verified` → `finalizing`
+→ `finalized`. The last state holds no identity, only the fact that the player confirmed one. Lua
+claims give exactly one authenticated Minecraft connection and exactly one OIDC
 interaction-completion request ownership of their respective transition. Persist the user only after
 the Minecraft claim. Complete transitions conditionally with the same unguessable claim ID, or
-restore the prior state only when downstream persistence definitively fails. Never replace these
-scripts with read-then-write application logic.
+restore the prior state only when downstream persistence definitively fails. A verified identity
+that no attempt can store, because the client withdrew skin sign-in or the player deleted the
+account, is dropped instead, and the player verifies again. Never replace these scripts with
+read-then-write application logic.
 
 ## Required stack
 
@@ -165,18 +170,21 @@ values, or password-equivalent material.
 - Persist only refresh-token hashes, never plaintext refresh tokens. Revocation and rotation must be
   transactional.
 - Rate-limit `/oauth2/token`, `/api/apps`, and verification-status requests.
-- OAuth client registration is never anonymous. `/api/apps` and the Developer Console require a
-  current allowlisted developer session plus CSRF protection for state-changing requests.
-  Verification is a manual administrator decision and a trust label only: it never authorizes a
-  request, never grants a scope, and must stay enforced by conditional writes so concurrent requests
-  and decisions have exactly one winner.
-- The final administrator cannot be removed or demoted. Preserve this invariant with a serializable
-  database transaction; a read followed by a separate write is insufficient.
+- OAuth client registration is open to every player but never anonymous. The first Developer Console
+  sign-in with an online-mode or Microsoft session creates the developer record. `/api/apps` and the
+  console require a current session of a developer who is not blocked, plus CSRF protection for
+  state-changing requests. The administrator role is never self-service. Verification is a manual
+  administrator decision and a trust label only: it never authorizes a request, never grants a
+  scope, and must stay enforced by conditional writes so concurrent requests and decisions have
+  exactly one winner.
+- The final administrator cannot be removed, blocked or demoted. Preserve this invariant with a
+  serializable database transaction; a read followed by a separate write is insufficient.
 - The optional `DEVELOPER_OWNER` environment variable (a UUID in production, because names can
   change hands; a Minecraft name or UUID elsewhere) designates the operator account: it is
-  re-granted as a verified administrator on every boot, cannot be demoted or revoked while
-  configured, owns the seeded Developer Console client, and drives the landing-page avatar showcase.
-  Removing the variable stops protection but does not strip a previously granted role.
+  re-granted as a verified administrator on every boot, which also lifts a block, cannot be demoted,
+  blocked or revoked while configured, owns the seeded Developer Console client, and drives the
+  landing-page avatar showcase. Removing the variable stops protection but does not strip a
+  previously granted role.
 - Session cookies are signed, `HttpOnly`, `Secure`, and `SameSite=Lax`. Rotate session identifiers
   after authentication or another privilege change. Enforce sliding expiry and a separate absolute
   lifetime.
@@ -200,9 +208,9 @@ The core Prisma models are:
   name, exact-match redirect URI array, creation time, nullable developer ownership for legacy or
   deliberately unassigned clients, the skin verification opt-in, and the optional verification
   request note/timestamp plus the verification timestamp.
-- `Developer`: allowlisted Minecraft UUID, developer/admin role, creation time, and an optional
-  verification timestamp. It is an access record, not a second identity profile, and must not gain
-  email, password, or unrelated PII.
+- `Developer`: Minecraft UUID, developer/admin role, creation time, an optional verification
+  timestamp, and an optional block time. It is an access record, not a second identity profile, and
+  must not gain email, password, or unrelated PII. A blocked row outlives account deletion.
 - `RefreshToken`: token hash, client ID, user UUID, expiry, optional revocation time, and the
   minimum provider-managed payload/index data required to implement the `oidc-provider` adapter
   contract. The raw token identifier must never be persisted.
@@ -315,8 +323,11 @@ adapter suites against isolated local services:
 
 ```sh
 TEST_REDIS_URL=redis://localhost:6379 npm run test:integration:redis
-TEST_DATABASE_URL="$DATABASE_URL" npm run test:integration:postgres
+TEST_DATABASE_URL='postgresql://craftlogin:craftlogin-dev-only@localhost:5432/craftlogin_test?schema=public' npm run test:integration:postgres
 ```
+
+The PostgreSQL suite empties whole tables. Create and migrate a separate database for it, and never
+point it at the development database; suites that wipe refuse a name without `test`.
 
 ## Deployment rules
 
@@ -393,7 +404,107 @@ of the work tree.
 - Console token exchanges are charged to the visitor's address, never to loopback.
 - An approval names the application revision the administrator saw. Every write that changes
   redirect URIs or the icon, including its removal, increments the revision.
-- The seeded console client is not editable or removable through the console or the API.
+- The seeded first-party clients (`FIRST_PARTY_CLIENT_IDS`) are not editable or removable through
+  the console or the API.
 - Verification uses its own Mojang client; anonymous lookups have a per-minute upstream allowance.
-- Removing developer access or deleting an account revokes all of that user's console sessions.
+- Blocking a developer or deleting an account revokes all of that user's console sessions.
 - Request targets are reduced to origin form before routing, so only the issuer names the host.
+
+## Open registration and sign-in invariants (2026-12-25)
+
+- `DeveloperAccessRepository.find` returns nothing for a blocked developer, so every check fails
+  closed. `ensure` may only insert: it never changes a role, a label or a block. Only `grant` and
+  `unblock` lift a block; account deletion does not. `grant` is for `DEVELOPER_OWNER` and the
+  command line. The console uses `setRole`, which refuses a blocked developer inside its
+  transaction.
+- Account deletion is one serializable transaction, `deleteAccount`: the user, the developer record
+  and the applications that are not verified go together or not at all. Verified applications lose
+  their owner. The records of a blocked developer, the configured owner and the final administrator
+  stay with their applications. Console sessions end before and after it, and the provider session
+  ends last, so a player can repeat a deletion that failed. A failure after the commit says that the
+  account is gone and only the sign-out is open. The button on that page ends sessions and never
+  deletes, because the player may have a new account by then.
+- Serializable transactions that conflict wait a random, growing time before they start again. Only
+  `RETRY_WINDOW_MS` ends the attempts, not their number.
+- A player has at most `MAX_SESSIONS_PER_PLAYER` console sessions; the script that adds one drops
+  the oldest. No session script may read or remove more than one batch of an index, because every
+  other visitor waits for it.
+- All console routes and `/api/apps` share `consoleRateLimit` per address, besides their own limits.
+- A block stops the developer's applications at one place, `PostgresClientAdapter.find`, and the
+  Bearer API rejects tokens whose client no longer resolves. The public icon and the CORS allowlist
+  apply the same rule, and pages show a monogram instead of a stopped icon (`servesIcon`).
+  First-party clients are exempt.
+- A developer may own at most `MAX_APPS_PER_DEVELOPER` applications; administrators are exempt. The
+  creating transaction locks the Developer row and checks the limit and the block again. Lock order
+  is User, Developer, App.
+- Names that read as CraftLogin are reserved for administrators, names of first-party clients for
+  nobody. Compare with `lookAlikeKey`, never with plain equality. Every new name passes the allowed
+  set in `app-name.ts`: one living alphabet in each word, digits, spaces and simple punctuation, and
+  no web address. The reserved-name check reads the whole name. Extend the allowed set only with
+  letters whose Latin look-alikes `lookAlikeKey` knows, and with signs that it ignores. The
+  exclamation mark is the exception: the name checks read it as a sign and as the letter l.
+  Invisible joiners pass only where the domain-name rule (CONTEXTJ) allows them. Stored names and
+  redirect lists from before these rules keep working.
+- The Join Game packet has to serialize with the values of production for every version the library
+  accepts, also for releases between the ones it lists. A packet that throws leaves the player
+  without the confirmation code while the browser waits for it. The same happens with a character of
+  four UTF-8 bytes in NBT text, so `createNbtTextComponentValue` replaces them.
+- Application names are untrusted text in the game. The disconnect message starts with the
+  confirmation code and the host; the name follows on its own line, shortened and in quotes.
+- The redirect URIs of one application have at most `REDIRECT_URIS_MAX_BYTES` together, and pages
+  that do not show them do not load them. The CORS allowlist reads distinct origins, not lists. A
+  slow or failed scan never fails a request: known origins are served from the last result.
+- An equal form sent again to the console within 10 seconds answers with the application of the
+  first one, inside the transaction that holds the Developer row, and stores a new secret. Creations
+  of one session wait for each other in the order of arrival. `/api/apps` always creates.
+- Overlapping secret resets have one winner through a condition on the old hash, and the console
+  answers them in the order of arrival. Never hold a transaction or a row lock while hashing.
+- Saving the stored redirect list again changes nothing, so it keeps the verified badge.
+- Creating and deleting an application leaves an audit entry with `actorUuid`, `appId` and
+  `clientId`, from the console and from `/api/apps`.
+- Every rule about the console client covers `FIRST_PARTY_CLIENT_IDS`: no edits, no secret, no skin
+  sign-in, no verification changes, and never stopped by a block.
+- Each first-party client has its own transaction cookie and callback. The account sign-in creates
+  no developer record and no console session and keeps no token. A failed or cancelled first-party
+  sign-in stops at a page; it never restarts itself.
+- A sign-in request lives 10 minutes. The verification code, the resolved record and the skin
+  challenge live 5 minutes each and are never extended by it. Raising the request lifetime raises
+  the Redis memory one address can hold, so `authorizeRateLimit` has to shrink with it. Starting the
+  skin method replaces the code only when it is about to run out. A marked skin that is worn after
+  the code ran out keeps its challenge, which then resolves the next code.
+- A session record without an account belongs to nobody: it lives 5 minutes, obeys the size limit of
+  the other anonymous records, and has its own `logoutRateLimit`. Sign-out parameters are bounded
+  before `oidc-provider` sees them, because it stores `state` for everyone.
+- `ProviderInteractionGateway` resolves the client and its redirect URI again on every step. Without
+  them the page, its status and every form end at the page that says the request is no longer
+  active.
+- A repeated submit continues to the stored result only through the `finalized` state and the
+  interaction cookie. "Not you" and Cancel remove that state, also when they arrive during a claim,
+  so nothing repeats a rejected identity. The running claim itself still wins.
+- A browser shows the answer to the last click, so a form that was sent twice must not report
+  something else the second time. A sign-out without a session ends at its result page, never at a
+  sign-in. A repeated account switch finds the interaction by its signed cookie alone, but only
+  while it has no answer, its session is gone and the browser has not signed in again. A repeated
+  account deletion is recognised by a note that Redis keeps for five minutes under the hash of the
+  ended session's ID, so the session cookie goes away only with the page that reports the deletion.
+- A request that permits no available method ends at the page that says it cannot continue.
+- Only the confirm and consent steps have a control that grants access. What the application
+  receives stands before that control in the markup. The return host and whether CraftLogin verified
+  the application are plain, visible lines on every step.
+- A failed skin start returns to the sign-in page and never reveals whether another interaction
+  exists.
+- Errors on page addresses are pages for browsers, also on the authorization, resume and sign-out
+  routes below `/oauth2`. The other `/oauth2` routes, `/api`, `/.well-known`, `/health` and every
+  client that does not ask for HTML get the JSON envelope. A page shows only the public message, one
+  way back and, for a limit, how long it still lasts.
+- Pages that report an outcome or ask one question use `renderMessageCard`. A real next step is the
+  filled button. A way back is outlined, and the link home is always `HOME_ACTION`.
+- Declining a provider sign-out is a link. Submitting the provider's form, even without a
+  confirmation, disconnects the application that asked.
+- Administrator lists are paged and searchable, and take names from one batched query. Never load
+  all applications or developers, and never ask Mojang once per row. The limit for small faces and
+  the avatar queues hold full pages (`ADMIN_PAGE_SIZE`), also when no face is cached.
+- Names and notes typed by developers are rendered inside `<bdi>`, so a reviewer sees them in the
+  same order as a player does.
+- The fonts are modified versions of Pixeloid named CraftLogin Sans and CraftLogin Mono, because the
+  licence reserves the original name. Font and preview-card file names carry a content hash.

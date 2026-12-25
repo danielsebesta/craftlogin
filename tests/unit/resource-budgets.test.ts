@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { describe, expect, it } from 'vitest';
 
 import { fetchOptifineCape } from '../../src/avatars/cape-providers.js';
+import { ArrivalQueue } from '../../src/infrastructure/arrival-queue.js';
 import { createPublicFetch } from '../../src/infrastructure/public-fetch.js';
 import { InfrastructureReadinessCheck } from '../../src/infrastructure/readiness.js';
 import { WorkBudget } from '../../src/infrastructure/work-budget.js';
@@ -120,5 +121,51 @@ describe('bounded work and upstream requests', (): void => {
         });
       });
     }
+  });
+});
+
+describe('ArrivalQueue', (): void => {
+  it('lets everybody go in the order of joining, whoever is ready first', async (): Promise<void> => {
+    const queue = new ArrivalQueue();
+    const done: string[] = [];
+    const first = queue.join('app');
+    const second = queue.join('app');
+    const third = queue.join('app');
+    const other = queue.join('other app');
+    const visits = [
+      [third, 'third'],
+      [second, 'second'],
+      [other, 'other'],
+      [first, 'first'],
+    ] as const;
+
+    await Promise.all(
+      visits.map(async ([turn, name]): Promise<void> => {
+        await turn.ready;
+        await Promise.resolve();
+        done.push(name);
+        turn.leave();
+      }),
+    );
+
+    expect(done.filter((name): boolean => name !== 'other')).toEqual(['first', 'second', 'third']);
+    expect(done.indexOf('other')).toBeLessThan(done.indexOf('second'));
+  });
+
+  it('waits for an earlier place even when a later one is given up', async (): Promise<void> => {
+    const queue = new ArrivalQueue();
+    const first = queue.join('app');
+    queue.join('app').leave();
+    const third = queue.join('app');
+    let ready = false;
+    void third.ready.then((): void => {
+      ready = true;
+    });
+
+    await new Promise(setImmediate);
+    expect(ready).toBe(false);
+    first.leave();
+    await third.ready;
+    third.leave();
   });
 });
