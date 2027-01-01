@@ -1,4 +1,4 @@
-import type { MinecraftPlayerLookup } from '../mojang/client.js';
+import type { FreshMinecraftPlayerLookup } from '../mojang/client.js';
 import type { VerifiedUserRepository } from '../users/verified-user-repository.js';
 import { generateConfirmationCode } from './code.js';
 import type { RedisVerificationStore } from './redis-verification-store.js';
@@ -30,7 +30,7 @@ export class VerificationResolver {
       'claim' | 'claimInteraction' | 'complete' | 'release'
     >,
     private readonly users: VerifiedUserRepository,
-    private readonly profiles?: MinecraftPlayerLookup,
+    private readonly profiles?: FreshMinecraftPlayerLookup,
   ) {}
 
   public async resolve(
@@ -81,9 +81,10 @@ export class VerificationResolver {
       throw new VerificationResolutionError('User persistence failed', { cause: error });
     }
 
-    // The confirmation code exists only for the online-mode join path: skin
-    // and Microsoft verifications are proven in the user's own browser, where
-    // there is no encrypted channel to deliver a second secret through.
+    // Only the online-mode join has an encrypted channel to deliver a second
+    // secret through. Microsoft sign-in happens in the user's own browser. A skin
+    // marker has no channel back to the player at all, which is why clients must
+    // opt in to that method.
     const confirmCode = method === 'minecraft_online_mode' ? generateConfirmationCode() : undefined;
     const completed = await this.verificationStore.complete(
       claim,
@@ -98,9 +99,9 @@ export class VerificationResolver {
     }
 
     if (this.profiles !== undefined) {
-      // Warm the profile cache during verification; the discarded result means
-      // a lookup failure can never fail verification.
-      await this.profiles.findProfileById(player.uuid).catch((): undefined => undefined);
+      // Refresh the profile cache, so an older cached name cannot replace the one just
+      // verified. The discarded result means a failure can never fail verification.
+      await this.profiles.findFreshProfileById(player.uuid).catch((): undefined => undefined);
     }
 
     return {

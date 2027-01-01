@@ -41,6 +41,10 @@ export class ProviderAccessTokenAuthenticator implements AccessTokenAuthenticato
     if (grant?.accountId !== token.accountId || grant.clientId !== token.clientId) {
       throw unauthorized();
     }
+    // An application that was deleted or whose owner is blocked no longer resolves.
+    if ((await this.provider.Client.find(token.clientId)) === undefined) {
+      throw unauthorized();
+    }
     if (!token.scopes.has('openid') || !token.scopes.has('profile')) {
       throw new ApiError(403, 'insufficient_scope', english.api.errors.insufficientScope);
     }

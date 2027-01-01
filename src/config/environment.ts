@@ -1,6 +1,8 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
 
+import { canonicalMinecraftUuid } from '../mojang/uuid.js';
+
 const portSchema = z
   .string()
   .regex(/^[1-9]\d{0,4}$/u, 'must be a decimal TCP port')
@@ -86,13 +88,26 @@ const environmentSchema = z
     if (environment.nodeEnvironment === 'production') {
       const auth = new URL(environment.redisUrl);
       const cache = new URL(environment.cacheRedisUrl);
-      if (auth.hostname === cache.hostname && auth.port === cache.port) {
+      if (auth.hostname === cache.hostname && redisPort(auth) === redisPort(cache)) {
         context.addIssue({
           code: 'custom',
           message: 'cache requires a separate Redis server',
           path: ['cacheRedisUrl'],
         });
       }
+    }
+    // The owner is re-granted administrator on every boot, and a Minecraft name
+    // can pass to another player after a rename, so production pins the UUID.
+    if (
+      environment.nodeEnvironment === 'production' &&
+      environment.developerOwner !== undefined &&
+      canonicalMinecraftUuid(environment.developerOwner) === undefined
+    ) {
+      context.addIssue({
+        code: 'custom',
+        message: 'must be a Minecraft UUID in production',
+        path: ['developerOwner'],
+      });
     }
     if (
       environment.nodeEnvironment === 'production' &&
@@ -105,6 +120,11 @@ const environmentSchema = z
       });
     }
   });
+
+// An omitted port and 6379 name the same server.
+function redisPort(url: URL): string {
+  return url.port === '' ? '6379' : url.port;
+}
 
 export type Environment = z.infer<typeof environmentSchema>;
 

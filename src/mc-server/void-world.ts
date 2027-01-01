@@ -464,7 +464,9 @@ export function createJoinGamePacket(
   }
   packet['viewDistance'] = VOID_CHUNK_RADIUS;
   packet['simulationDistance'] = VOID_CHUNK_RADIUS;
-  packet['maxPlayers'] = options.maxPlayers;
+  // One byte until 1.16. A larger number would throw, and the player would get neither the world
+  // nor the message with the confirmation code. Clients only size the player list with it.
+  packet['maxPlayers'] = Math.min(options.maxPlayers, 255);
   packet['difficulty'] = 0;
   packet['levelType'] = 'flat';
   packet['hashedSeed'] = [0, 0];
@@ -513,6 +515,9 @@ export function createJoinGamePacket(
   const dimensionType = getFieldType(fields, 'dimension');
   if (dimensionType === 'i8' || dimensionType === 'i32') {
     packet['dimension'] = 1;
+  } else if (dimensionType === 'string') {
+    // Only 1.16 and 1.16.1 name the dimension type here. Later versions send its definition.
+    packet['dimension'] = VOID_DIMENSION;
   } else if (dimensionType !== undefined) {
     const endDimension = findLegacyEndDimension(mcData);
     if (endDimension === undefined) {
@@ -695,7 +700,12 @@ function createNbtTextComponentValue(
   component: MinecraftTextComponent,
 ): Readonly<Record<string, unknown>> {
   return {
-    text: { type: 'string', value: component.text },
+    // The library writes plain UTF-8, but Java reads NBT strings as modified UTF-8. One character
+    // of four bytes, as an application name may have, makes the client drop the whole message.
+    text: {
+      type: 'string',
+      value: component.text.replaceAll(/[\u{10000}-\u{10FFFF}]/gu, '\uFFFD'),
+    },
     ...(component.color === undefined ? {} : { color: { type: 'string', value: component.color } }),
     ...(component.bold === undefined
       ? {}
