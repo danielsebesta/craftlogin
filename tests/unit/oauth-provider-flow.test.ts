@@ -8,13 +8,7 @@ import {
 import { createServer, type Server } from 'node:http';
 
 import type { FastifyInstance } from 'fastify';
-import {
-  errors,
-  type Adapter,
-  type AdapterFactory,
-  type AdapterPayload,
-  type JWK,
-} from 'oidc-provider';
+import type { AdapterPayload } from 'oidc-provider';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 
@@ -30,13 +24,22 @@ import {
   installSessionSignalLogging,
   type SessionSignal,
 } from '../../src/oauth/session-security.js';
-import type { VerificationFinalizationClaim } from '../../src/verification/redis-verification-store.js';
-import type { VerificationMethod } from '../../src/verification/types.js';
+import {
+  accountId,
+  challenge,
+  createSigningKey,
+  createTestAdapter,
+  forwardTargetUrl,
+  interactionChildUrl,
+  localTestUrl,
+  proxyHeaders,
+  redirectUri,
+  requiredLocation,
+  storedAccounts,
+  verifier,
+  VerifiedInteractionStore,
+} from './support/oauth-flow-harness.js';
 
-const accountId = '123e4567-e89b-42d3-a456-426614174000';
-const redirectUri = 'https://client.example/callback';
-const verifier = 'correct-horse-battery-staple-with-enough-pkce-entropy-123456789';
-const challenge = createHash('sha256').update(verifier, 'utf8').digest('base64url');
 const tokenResponseSchema = z.object({
   access_token: z.string(),
   id_token: z.string(),
@@ -54,132 +57,6 @@ const idTokenClaimsSchema = z.object({
   sub: z.literal(accountId),
 });
 const FLOW_ICON_HASH = 'a1b2c3'.padEnd(64, '0');
-
-interface StoredAdapterState {
-  readonly records: Map<string, AdapterPayload>;
-  readonly uidIndexes: Map<string, string>;
-}
-
-class TestMemoryAdapter implements Adapter {
-  public constructor(
-    private readonly model: string,
-    private readonly state: StoredAdapterState,
-  ) {}
-
-  public upsert(id: string, payload: AdapterPayload): Promise<void> {
-    this.state.records.set(this.key(id), { ...payload });
-    if (this.model === 'Session' && typeof payload.uid === 'string') {
-      this.state.uidIndexes.set(payload.uid, id);
-    }
-    return Promise.resolve();
-  }
-
-  public find(id: string): Promise<AdapterPayload | undefined> {
-    return Promise.resolve(this.state.records.get(this.key(id)));
-  }
-
-  public findByUid(uid: string): Promise<AdapterPayload | undefined> {
-    const id = this.state.uidIndexes.get(uid);
-    return id === undefined ? Promise.resolve(undefined) : this.find(id);
-  }
-
-  public findByUserCode(): Promise<undefined> {
-    return Promise.resolve(undefined);
-  }
-
-  public consume(id: string): Promise<void> {
-    const key = this.key(id);
-    const payload = this.state.records.get(key);
-    if (payload === undefined || payload.consumed !== undefined) {
-      return Promise.reject(new errors.InvalidGrant('OIDC artifact was already consumed'));
-    }
-    this.state.records.set(key, { ...payload, consumed: Math.floor(Date.now() / 1_000) });
-    return Promise.resolve();
-  }
-
-  public destroy(id: string): Promise<void> {
-    this.state.records.delete(this.key(id));
-    return Promise.resolve();
-  }
-
-  public revokeByGrantId(grantId: string): Promise<void> {
-    for (const [key, payload] of this.state.records) {
-      if (payload.grantId === grantId) {
-        this.state.records.delete(key);
-      }
-    }
-    return Promise.resolve();
-  }
-
-  private key(id: string): string {
-    return `${this.model}:${id}`;
-  }
-}
-
-class VerifiedInteractionStore {
-  public interactionId: string | undefined;
-  public method: VerificationMethod = 'microsoft_oauth';
-  public verified = false;
-  private claimed = false;
-
-  public allocate(interactionId: string): Promise<string> {
-    this.interactionId = interactionId;
-    this.claimed = false;
-    this.verified = false;
-    return Promise.resolve('ABCDEFGH');
-  }
-
-  public claimVerified(interactionId: string): Promise<VerificationFinalizationClaim | null> {
-    if (!this.verified || this.claimed || interactionId !== this.interactionId) {
-      return Promise.resolve(null);
-    }
-    this.claimed = true;
-    return Promise.resolve({
-      claimId: 'finalization-claim',
-      interactionKey: 'interaction-key',
-      method: this.method,
-      player: { uuid: accountId, username: 'VerifiedPlayer' },
-      resolvedAt: '2026-09-06T12:00:00.000Z',
-    });
-  }
-
-  public completeFinalization(): Promise<boolean> {
-    return Promise.resolve(true);
-  }
-
-  public getStatus(interactionId: string): Promise<
-    | { status: 'pending'; code: string }
-    | {
-        status: 'verified';
-        player: { uuid: string; username: string };
-        resolvedAt: string;
-      }
-  > {
-    // Verification state is bound to one interaction, matching the real store.
-    return Promise.resolve(
-      this.verified && interactionId === this.interactionId
-        ? {
-            status: 'verified',
-            player: { uuid: accountId, username: 'VerifiedPlayer' },
-            resolvedAt: '2026-09-06T12:00:00.000Z',
-          }
-        : { status: 'pending', code: 'ABCDEFGH' },
-    );
-  }
-
-  public releaseFinalization(): Promise<boolean> {
-    this.claimed = false;
-    return Promise.resolve(true);
-  }
-
-  public reset(interactionId: string): Promise<boolean> {
-    if (!this.verified || interactionId !== this.interactionId) {
-      return Promise.resolve(false);
-    }
-    this.verified = false;
-    return Promise.resolve(true);
-  }
-}
 
 describe('CraftLogin OIDC provider', (): void => {
   let server: FastifyInstance | undefined;
@@ -221,6 +98,7 @@ describe('CraftLogin OIDC provider', (): void => {
         ),
       issuer,
       jwks: { keys: [createSigningKey()] },
+      skinSessions: { allowsSkinSession: () => Promise.resolve(false) },
       logoutSource: renderLogoutPage,
       postLogoutSuccessSource: renderLogoutSuccessPage,
       renderError: renderAuthorizationError,
@@ -246,7 +124,7 @@ describe('CraftLogin OIDC provider', (): void => {
 
     const verification = new VerifiedInteractionStore();
     const interactions = new OAuthInteractionService(
-      new ProviderInteractionGateway(provider),
+      new ProviderInteractionGateway(provider, storedAccounts),
       verification,
       { error: (): void => undefined },
       undefined,
@@ -257,12 +135,21 @@ describe('CraftLogin OIDC provider', (): void => {
       icons: { findIcon: unavailable },
       accessTokens,
       appManager: {
+        countOwned: unavailable,
+        countPendingReview: unavailable,
         decideVerification: unavailable,
+        find: unavailable,
         list: unavailable,
+        listAll: unavailable,
+        listPendingReview: unavailable,
+        listSummaries: unavailable,
         remove: unavailable,
         removeIcon: unavailable,
+        resetSecret: unavailable,
         setIcon: unavailable,
+        setSkinVerification: unavailable,
         requestVerification: unavailable,
+        updateRedirectUris: unavailable,
       },
       apps: { register: unavailable },
       clients: {
@@ -276,6 +163,9 @@ describe('CraftLogin OIDC provider', (): void => {
         isAllowedOrigin: (): Promise<boolean> => Promise.resolve(false),
       },
       cookieKeys: ['a'.repeat(32), 'b'.repeat(32)],
+      database: {
+        oidcGrant: { updateMany: unavailable, findMany: unavailable },
+      },
       developerAuthentication: {
         authenticate: unavailable,
         logout: unavailable,
@@ -287,14 +177,20 @@ describe('CraftLogin OIDC provider', (): void => {
       developerSessions: {
         create: unavailable,
         list: (): Promise<never[]> => Promise.resolve([]),
+        revokeAll: (): Promise<void> => Promise.resolve(),
         revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
       },
       developers: {
+        block: unavailable,
+        deleteAccount: unavailable,
+        ensure: unavailable,
         find: unavailable,
         grant: unavailable,
         list: unavailable,
-        revoke: unavailable,
+        previewAccountDeletion: unavailable,
+        setRole: unavailable,
         setVerified: unavailable,
+        unblock: unavailable,
       },
       httpPort: port,
       interactions,
@@ -303,12 +199,14 @@ describe('CraftLogin OIDC provider', (): void => {
       nodeEnvironment: 'test',
       oidcHandler: provider.callback(),
       readiness: { check: (): Promise<void> => Promise.resolve() },
+      redis: { eval: unavailable, get: unavailable },
       trustProxy: true,
       users: {
         findCurrentUser: (uuid) =>
           Promise.resolve(
             uuid === accountId ? { username: 'VerifiedPlayer', uuid: accountId } : undefined,
           ),
+        findStoredUsernames: unavailable,
       },
     });
     await server.listen({ host: '127.0.0.1', port });
@@ -380,7 +278,8 @@ describe('CraftLogin OIDC provider', (): void => {
 
     const prematureCompletionUrl = interactionChildUrl(interactionLocation, 'complete', issuer);
     const prematureCompletion = await fetch(prematureCompletionUrl, {
-      headers: proxyHeaders(cookies),
+      body: '',
+      headers: { ...proxyHeaders(cookies), 'content-type': 'application/x-www-form-urlencoded' },
       method: 'POST',
       redirect: 'manual',
     });
@@ -393,7 +292,8 @@ describe('CraftLogin OIDC provider', (): void => {
     const completionResponse = await fetch(
       interactionChildUrl(interactionLocation, 'complete', issuer),
       {
-        headers: proxyHeaders(cookies),
+        body: '',
+        headers: { ...proxyHeaders(cookies), 'content-type': 'application/x-www-form-urlencoded' },
         method: 'POST',
         redirect: 'manual',
       },
@@ -475,6 +375,7 @@ describe('CraftLogin OIDC provider', (): void => {
     });
     expect(currentUserResponse.status).toBe(200);
     expect(await currentUserResponse.json()).toEqual({
+      clientId: 'public-client',
       username: 'VerifiedPlayer',
       uuid: accountId,
     });
@@ -520,7 +421,11 @@ describe('CraftLogin OIDC provider', (): void => {
     expect(secondInteractionPage.status).toBe(200);
     await expect(
       fetch(interactionChildUrl(secondInteractionLocation, 'complete', issuer), {
-        headers: proxyHeaders(secondInteractionCookies),
+        body: '',
+        headers: {
+          ...proxyHeaders(secondInteractionCookies),
+          'content-type': 'application/x-www-form-urlencoded',
+        },
         method: 'POST',
         redirect: 'manual',
       }).then((response): number => response.status),
@@ -529,7 +434,11 @@ describe('CraftLogin OIDC provider', (): void => {
     const secondCompletion = await fetch(
       interactionChildUrl(secondInteractionLocation, 'complete', issuer),
       {
-        headers: proxyHeaders(secondInteractionCookies),
+        body: '',
+        headers: {
+          ...proxyHeaders(secondInteractionCookies),
+          'content-type': 'application/x-www-form-urlencoded',
+        },
         method: 'POST',
         redirect: 'manual',
       },
@@ -546,9 +455,10 @@ describe('CraftLogin OIDC provider', (): void => {
 
     expect(sessionSignals).toHaveLength(2);
     expect(sessionSignals[0]).toMatchObject({
-      ipAddress: '198.51.100.42',
       userAgent: 'CraftLogin flow test',
     });
+    expect(sessionSignals[0]?.ipReference).toMatch(/^ip_[A-Za-z0-9_-]{22}$/u);
+    expect(JSON.stringify(sessionSignals[0])).not.toContain('198.51.100');
     expect(sessionSignals[1]?.sessionReference).toBe(sessionSignals[0]?.sessionReference);
 
     const discoveryResponse = await fetch(new URL('/.well-known/openid-configuration', issuer));
@@ -605,12 +515,13 @@ describe('CraftLogin OIDC provider', (): void => {
         ),
       issuer,
       jwks: { keys: [createSigningKey()] },
+      skinSessions: { allowsSkinSession: () => Promise.resolve(false) },
       renderError: renderAuthorizationError,
     });
     provider.proxy = true;
     const verification = new VerifiedInteractionStore();
     const interactions = new OAuthInteractionService(
-      new ProviderInteractionGateway(provider),
+      new ProviderInteractionGateway(provider, storedAccounts),
       verification,
       { error: (): void => undefined },
       undefined,
@@ -620,12 +531,21 @@ describe('CraftLogin OIDC provider', (): void => {
       icons: { findIcon: unavailable },
       accessTokens: new ProviderAccessTokenAuthenticator(provider),
       appManager: {
+        countOwned: unavailable,
+        countPendingReview: unavailable,
         decideVerification: unavailable,
+        find: unavailable,
         list: unavailable,
+        listAll: unavailable,
+        listPendingReview: unavailable,
+        listSummaries: unavailable,
         remove: unavailable,
         removeIcon: unavailable,
+        resetSecret: unavailable,
         setIcon: unavailable,
+        setSkinVerification: unavailable,
         requestVerification: unavailable,
+        updateRedirectUris: unavailable,
       },
       apps: { register: unavailable },
       clients: {
@@ -634,6 +554,9 @@ describe('CraftLogin OIDC provider', (): void => {
         isAllowedOrigin: (): Promise<boolean> => Promise.resolve(false),
       },
       cookieKeys: ['a'.repeat(32), 'b'.repeat(32)],
+      database: {
+        oidcGrant: { updateMany: unavailable, findMany: unavailable },
+      },
       developerAuthentication: {
         authenticate: unavailable,
         logout: unavailable,
@@ -645,14 +568,20 @@ describe('CraftLogin OIDC provider', (): void => {
       developerSessions: {
         create: unavailable,
         list: (): Promise<never[]> => Promise.resolve([]),
+        revokeAll: (): Promise<void> => Promise.resolve(),
         revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
       },
       developers: {
+        block: unavailable,
+        deleteAccount: unavailable,
+        ensure: unavailable,
         find: unavailable,
         grant: unavailable,
         list: unavailable,
-        revoke: unavailable,
+        previewAccountDeletion: unavailable,
+        setRole: unavailable,
         setVerified: unavailable,
+        unblock: unavailable,
       },
       httpPort: port,
       interactions,
@@ -661,12 +590,14 @@ describe('CraftLogin OIDC provider', (): void => {
       nodeEnvironment: 'test',
       oidcHandler: provider.callback(),
       readiness: { check: (): Promise<void> => Promise.resolve() },
+      redis: { eval: unavailable, get: unavailable },
       trustProxy: true,
       users: {
         findCurrentUser: (uuid) =>
           Promise.resolve(
             uuid === accountId ? { username: 'VerifiedPlayer', uuid: accountId } : undefined,
           ),
+        findStoredUsernames: unavailable,
       },
     });
     await server.listen({ host: '127.0.0.1', port });
@@ -720,7 +651,8 @@ describe('CraftLogin OIDC provider', (): void => {
     const completionResponse = await fetch(
       interactionChildUrl(interactionLocation, 'complete', issuer),
       {
-        headers: proxyHeaders(cookies),
+        body: '',
+        headers: { ...proxyHeaders(cookies), 'content-type': 'application/x-www-form-urlencoded' },
         method: 'POST',
         redirect: 'manual',
       },
@@ -785,6 +717,9 @@ describe('CraftLogin OIDC provider', (): void => {
       .object({ access_token: z.string(), token_type: z.string() })
       .parse(await tokenResponse.json());
     expect(tokens.token_type).toBe('DPoP');
+    await expect(
+      new ProviderAccessTokenAuthenticator(provider).authenticate(`Bearer ${tokens.access_token}`),
+    ).rejects.toMatchObject({ statusCode: 401 });
 
     const expectedThumbprint = createHash('sha256')
       .update(JSON.stringify(publicJwk), 'utf8')
@@ -829,16 +764,6 @@ describe('CraftLogin OIDC provider', (): void => {
   }, 20_000);
 });
 
-function createTestAdapter(clients: Record<string, AdapterPayload>): AdapterFactory {
-  const state: StoredAdapterState = {
-    records: new Map(
-      Object.entries(clients).map(([clientId, payload]) => [`Client:${clientId}`, payload]),
-    ),
-    uidIndexes: new Map(),
-  };
-  return (model: string): Adapter => new TestMemoryAdapter(model, state);
-}
-
 function publicClient(): AdapterPayload {
   return {
     application_type: 'web',
@@ -856,16 +781,6 @@ function confidentialClient(clientSecretHash: string): AdapterPayload {
     client_id: 'confidential-client',
     client_secret: clientSecretHash,
     token_endpoint_auth_method: 'client_secret_basic',
-  };
-}
-
-function createSigningKey(): JWK {
-  const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2_048 });
-  return {
-    ...privateKey.export({ format: 'jwk' }),
-    alg: 'RS256',
-    kid: 'test-signing-key',
-    use: 'sig',
   };
 }
 
@@ -931,47 +846,9 @@ async function redeemRefreshToken(issuer: string, refreshToken: string): Promise
   });
 }
 
-function proxyHeaders(cookie?: string): Record<string, string> {
-  const headers = {
-    'user-agent': 'CraftLogin flow test',
-    'x-forwarded-for': '198.51.100.42',
-    'x-forwarded-proto': 'https',
-  };
-  return cookie === undefined ? headers : { ...headers, cookie };
-}
-
-function localTestUrl(location: string, issuer: string): URL {
-  const url = new URL(location, issuer);
-  url.protocol = 'http:';
-  return url;
-}
-
-function interactionChildUrl(location: string, child: string, issuer: string): URL {
-  const url = localTestUrl(location, issuer);
-  url.pathname = `${url.pathname.replace(/\/$/u, '')}/${child}`;
-  url.search = '';
-  return url;
-}
-
 function redirectError(response: Response): string | null {
   expect(response.status).toBe(303);
   return new URL(requiredLocation(response)).searchParams.get('error');
-}
-
-function forwardTargetUrl(body: string): string {
-  const target = /http-equiv="refresh" content="0;url=([^"]+)"/u.exec(body)?.[1];
-  if (target === undefined) {
-    throw new Error('Expected an auto-forward page with a refresh target');
-  }
-  return target.replace(/&amp;/gu, '&');
-}
-
-function requiredLocation(response: Response): string {
-  const location = response.headers.get('location');
-  if (location === null) {
-    throw new Error('Expected an HTTP redirect location');
-  }
-  return location;
 }
 
 function responseCookies(response: Response): string {

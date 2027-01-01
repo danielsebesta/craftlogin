@@ -2,6 +2,7 @@ import type { ServerClient } from 'minecraft-protocol';
 import { z } from 'zod';
 
 import { english } from '../locales/en.js';
+import { abortConnection } from './connection-guard.js';
 import { disconnect } from './disconnect.js';
 import { extractChatCode } from './chat-code.js';
 import { sendVerifyCommand } from './verify-command.js';
@@ -22,7 +23,9 @@ import {
 const chatMessageSchema = z.object({ message: z.string() });
 const chatCommandSchema = z.object({ command: z.string() });
 
-export type LobbyCodeVerificationResult = 'resolved' | 'unavailable' | 'error';
+export type LobbyCodeVerificationResult =
+  | { readonly status: 'resolved'; readonly message: string }
+  | { readonly status: 'error' | 'unavailable' };
 
 export type LobbyCodeVerification = (
   client: ServerClient,
@@ -46,6 +49,7 @@ interface LobbyTimers {
 export class MinecraftLobby {
   private readonly timers = new Map<ServerClient, LobbyTimers>();
   private readonly lastPromptAt = new WeakMap<ServerClient, number>();
+  private readonly verifying = new WeakSet<ServerClient>();
 
   public constructor(private readonly config: LobbyConfig) {}
 
@@ -102,7 +106,15 @@ export class MinecraftLobby {
     const lifetime = setTimeout((): void => {
       void disconnect(client, english.minecraft.lobbyTimeout, { tone: 'neutral' });
     }, this.config.lifetimeMs);
-    const countdown = setInterval(updateCountdown, 1_000);
+    const countdown = setInterval((): void => {
+      try {
+        updateCountdown();
+      } catch (error: unknown) {
+        // A timer has no caller to catch this, and it must not stop the process.
+        this.leave(client);
+        abortConnection(client, error);
+      }
+    }, 1_000);
     this.timers.set(client, { lifetime, countdown });
     // Vanilla has no camera-lock packet, so look changes are answered with the
     // spawn teleport's fixed yaw/pitch. Correcting on look packets — not a
@@ -156,7 +168,13 @@ export class MinecraftLobby {
     if (this.config.verifyCode !== undefined) {
       const code = extractChatCode(text, this.config.baseDomain);
       if (code !== null) {
-        void this.verifyChatCode(client, code);
+        // Two codes resolving at once would show the player only one confirmation code.
+        if (this.verifying.has(client)) {
+          return;
+        }
+        this.verifyChatCode(client, code).catch((error: unknown): void => {
+          abortConnection(client, error);
+        });
         return;
       }
     }
@@ -171,19 +189,24 @@ export class MinecraftLobby {
       return;
     }
     let result: LobbyCodeVerificationResult;
+    this.verifying.add(client);
     try {
       result = await this.config.verifyCode(client, code);
     } catch {
-      result = 'error';
+      result = { status: 'error' };
     }
-    if (result === 'resolved') {
+    // A resolved player stays marked: the connection is about to end.
+    if (result.status !== 'resolved') {
+      this.verifying.delete(client);
+    }
+    if (result.status === 'resolved') {
       this.leave(client);
-      await disconnect(client, english.minecraft.success, { tone: 'success' });
+      await disconnect(client, result.message, { tone: 'success' });
       return;
     }
     sendVoidComponent(client, {
       text:
-        result === 'error'
+        result.status === 'error'
           ? english.minecraft.temporaryFailure
           : english.minecraft.lobbyInvalidCode,
       color: lobbyPalette(client).muted,

@@ -16,7 +16,7 @@ const bootstrapLogger = createLogger('info');
 async function main(): Promise<void> {
   const environment = loadEnvironment();
   const logger = createLogger(environment.logLevel);
-  const database = createDatabaseClient(environment.databaseUrl);
+  const database = createDatabaseClient(environment.databaseUrl, environment.databasePoolMax);
   const redis = createRedisClient(environment.redisUrl);
 
   redis.on('error', (error: Error): void => {
@@ -36,6 +36,7 @@ async function main(): Promise<void> {
         baseDomain: environment.minecraftBaseDomain,
         host: environment.minecraftHost,
         port: environment.minecraftPort,
+        signInHost: new URL(environment.oidcIssuer).host,
       },
       { logger, pendingCodes: verificationStore, resolver },
     );

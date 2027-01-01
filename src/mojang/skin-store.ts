@@ -1,10 +1,12 @@
+import { createPublicFetch } from '../infrastructure/public-fetch.js';
 import { z } from 'zod';
 
 import { getErrorKind } from '../logging/error-kind.js';
 import { BoundedResponseError, readBoundedResponseBody } from './bounded-body.js';
 import type { CachedValue, MinecraftCache } from './cache.js';
 
-const SKIN_HASH_PATTERN = /^[0-9a-f]{64}$/u;
+// Mojang texture ids are 64-nibble hex values with leading zeros stripped.
+const SKIN_HASH_PATTERN = /^[0-9a-f]{1,64}$/u;
 const SKIN_BASE_URL = 'https://textures.minecraft.net/texture/';
 const USER_AGENT = 'CraftLogin/0.1 (+https://github.com/danielsebesta/craftlogin)';
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -52,7 +54,7 @@ export class HttpSkinStore implements SkinStore {
   public constructor(options: HttpSkinStoreOptions) {
     this.baseUrl = options.baseUrl ?? SKIN_BASE_URL;
     this.cache = options.cache;
-    this.fetchImplementation = options.fetch ?? globalThis.fetch;
+    this.fetchImplementation = createPublicFetch(options.fetch ?? globalThis.fetch);
     this.logger = options.logger;
     this.maxBytes = options.maxBytes ?? 256 * 1_024;
     this.notFoundTtlSeconds = options.notFoundTtlSeconds ?? 60;
@@ -83,6 +85,7 @@ export class HttpSkinStore implements SkinStore {
     try {
       const response = await this.fetchImplementation(`${this.baseUrl}${hash}`, {
         headers: { accept: 'image/png', 'user-agent': USER_AGENT },
+        redirect: 'error',
         signal: AbortSignal.timeout(this.timeoutMs),
       });
       if (response.status === 204 || response.status === 404) {
@@ -109,7 +112,7 @@ export class HttpSkinStore implements SkinStore {
           ? new MinecraftSkinUnavailableError(cause.message, { cause })
           : cause;
       });
-      if (!body.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+      if (!isPng(body)) {
         throw new MinecraftSkinUnavailableError(
           'Minecraft texture service returned an invalid image',
         );
@@ -136,6 +139,10 @@ export class HttpSkinStore implements SkinStore {
 
 const base64Schema = z.string();
 
+function isPng(body: Buffer): boolean {
+  return body.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+}
+
 function decodeSkinImage(cached: CachedValue | undefined, maxBytes: number): SkinImage | undefined {
   if (cached === undefined) {
     return undefined;
@@ -145,7 +152,5 @@ function decodeSkinImage(cached: CachedValue | undefined, maxBytes: number): Ski
     return undefined;
   }
   const body = Buffer.from(parsed.data, 'base64');
-  return body.length === 0 || body.length > maxBytes
-    ? undefined
-    : { body, contentType: 'image/png' };
+  return body.length > maxBytes || !isPng(body) ? undefined : { body, contentType: 'image/png' };
 }

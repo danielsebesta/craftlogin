@@ -4,13 +4,15 @@ import { resolve } from 'node:path';
 import type { FastifyInstance } from 'fastify';
 
 import { avatarLookupScript } from './avatar-lookup-asset.js';
-import { promptCopyScript } from './prompt-copy-asset.js';
+import { docsScrollspyScript } from './docs-scrollspy-asset.js';
+import { copyButtonScript } from './copy-button-asset.js';
 import { agentGuidanceTextRouteSchema, landingAssetRouteSchema } from './schemas.js';
 
 export function registerAgentGuidanceRoutes(server: FastifyInstance): void {
   for (const [route, script] of [
-    ['/assets/prompt-copy.js', promptCopyScript],
+    ['/assets/copy-button.js', copyButtonScript],
     ['/assets/avatar-lookup.js', avatarLookupScript],
+    ['/assets/docs-scrollspy.js', docsScrollspyScript],
   ] as const) {
     server.get(
       route,

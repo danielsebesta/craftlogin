@@ -1,6 +1,19 @@
+import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createCanvas, loadImage, type Image } from '@napi-rs/canvas';
+import { createCanvas, GlobalFonts, loadImage, type Canvas, type Image } from '@napi-rs/canvas';
+
+import {
+  HOVER_MASK,
+  ISLAND_PICTURE,
+  PORTAL_PICTURE,
+  STARS_PICTURE,
+} from '../src/api/ui/backdrop.js';
+import { SHARE_CARD, THEME_COLOR } from '../src/api/ui/document.js';
+import { FONT_FILES } from '../src/api/ui/fonts.js';
+import { english } from '../src/locales/en.js';
+import { renderHoverMask, renderStars } from './pixel-scene.js';
+import { renderPortalFrames, renderVoidPicture } from './void-scene/render.js';
 
 interface PngEntry {
   readonly buffer: Buffer;
@@ -154,6 +167,86 @@ function renderResized(
   };
 }
 
+const CARD_FONT = 'CraftLogin card headline';
+// The font draws nine cells per em, so a cell is exactly five pixels.
+const CARD_FONT_SIZE = 45;
+const CARD_LINE_HEIGHT = 54;
+const CARD_LAST_BASELINE = 548;
+const CARD_MARGIN = 72;
+// --text in src/api/ui/tokens.ts.
+const CARD_TEXT_COLOR = '#eff2f3';
+const CARD_TITLE = { height: 61, width: 400, y: 72 } as const;
+// A picture with this much detail is several times as large as a PNG.
+const CARD_QUALITY = 90;
+const CARD_STAR = 3;
+const CARD_VOXEL = 2.7;
+const CARD_ISLAND = { x: 600, y: 10 } as const;
+const ISLAND_QUALITY = 88;
+
+interface Scene {
+  readonly island: Canvas;
+  readonly portal: Canvas;
+  readonly stars: Canvas;
+}
+
+// The link preview: the wordmark and a headline in the void, with the island beside them.
+function renderShareCard(titleImage: Image, scene: Scene): Buffer {
+  const { height, width } = SHARE_CARD;
+  const canvas = createCanvas(width, height);
+  const context = canvas.getContext('2d');
+  context.fillStyle = THEME_COLOR;
+  context.fillRect(0, 0, width, height);
+
+  context.imageSmoothingEnabled = false;
+  const tile = STARS_PICTURE.width * CARD_STAR;
+  for (let y = 0; y < height; y += tile) {
+    for (let x = 0; x < width; x += tile) {
+      context.drawImage(scene.stars, x, y, tile, tile);
+    }
+  }
+  context.save();
+  context.translate(CARD_ISLAND.x, CARD_ISLAND.y);
+  context.scale(CARD_VOXEL, CARD_VOXEL);
+  context.save();
+  context.translate(PORTAL_PICTURE.x, PORTAL_PICTURE.y);
+  context.transform(...PORTAL_PICTURE.slant, 0, 0);
+  const frame = [0, 0, PORTAL_PICTURE.width, PORTAL_PICTURE.height] as const;
+  context.drawImage(scene.portal, ...frame, ...frame);
+  context.restore();
+  context.imageSmoothingEnabled = true;
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(scene.island, 0, 0, ISLAND_PICTURE.width, ISLAND_PICTURE.height);
+  context.restore();
+
+  context.drawImage(titleImage, CARD_MARGIN, CARD_TITLE.y, CARD_TITLE.width, CARD_TITLE.height);
+
+  context.fillStyle = CARD_TEXT_COLOR;
+  context.font = `${CARD_FONT_SIZE.toString()}px "${CARD_FONT}"`;
+  const lines = english.share.headline;
+  lines.forEach((line, index): void => {
+    const linesBelow = lines.length - 1 - index;
+    context.fillText(line, CARD_MARGIN, CARD_LAST_BASELINE - linesBelow * CARD_LINE_HEIGHT);
+  });
+
+  return canvas.toBuffer('image/jpeg', CARD_QUALITY);
+}
+
+/** Writes a file under a name with its hash and says so when the code still names another one. */
+async function writeHashed(
+  outputDir: string,
+  file: string,
+  content: Buffer,
+  usedIn: string,
+): Promise<void> {
+  const hash = createHash('sha256').update(content).digest('hex').slice(0, 8);
+  const name = file.replace(/(?:-[0-9a-f]{8})?(\.[a-z]+)$/u, `-${hash}$1`);
+  await writeFile(resolve(outputDir, name), content);
+  process.stdout.write(`Wrote ${name} (${content.length.toString()}b)\n`);
+  if (name !== file) {
+    process.stdout.write(`The picture changed: name ${name} in ${usedIn} and delete ${file}.\n`);
+  }
+}
+
 export async function generateAssets(options?: {
   readonly outputDir?: string;
   readonly smallTitlePath?: string;
@@ -169,6 +262,10 @@ export async function generateAssets(options?: {
     loadImage(smallTitlePath),
     loadImage(titlePath),
   ]);
+  const cardFontPath = resolve(publicDir, 'fonts', FONT_FILES.pixelTextBold);
+  if (GlobalFonts.registerFromPath(cardFontPath, CARD_FONT) === null) {
+    throw new Error(`Cannot load the font ${cardFontPath}`);
+  }
   process.stdout.write(
     `Small title dimensions: ${smallTitleImg.width.toString()}x${smallTitleImg.height.toString()}\n`,
   );
@@ -262,6 +359,32 @@ export async function generateAssets(options?: {
   await writeFile(resolve(outputDir, 'brand-icon-192.png'), brandIconSmall.png);
   process.stdout.write(
     `Wrote brand-icon 512/192 (PNG 512: ${brandIcon.png.length.toString()}b, 192: ${brandIconSmall.png.length.toString()}b)\n`,
+  );
+
+  const skin = await loadImage(resolve(import.meta.dirname, 'void-scene/player-skin.png'));
+  const { canvas: island, opening, size } = await renderVoidPicture(skin);
+  process.stdout.write(
+    `The island is ${size.width.toString()}x${size.height.toString()} voxels, its portal is at ${opening.x.toFixed(2)}, ${opening.y.toFixed(2)}. src/api/ui/backdrop.ts has to name the same numbers.\n`,
+  );
+  const scene = { island, portal: renderPortalFrames(), stars: renderStars() };
+  await writeHashed(
+    outputDir,
+    ISLAND_PICTURE.file,
+    island.encodeSync('webp', ISLAND_QUALITY),
+    'src/api/ui/backdrop.ts',
+  );
+  for (const [{ file }, canvas] of [
+    [PORTAL_PICTURE, scene.portal],
+    [STARS_PICTURE, scene.stars],
+    [HOVER_MASK, renderHoverMask()],
+  ] as const) {
+    await writeHashed(outputDir, file, canvas.toBuffer('image/png'), 'src/api/ui/backdrop.ts');
+  }
+  await writeHashed(
+    outputDir,
+    SHARE_CARD.file,
+    renderShareCard(titleImg, scene),
+    'src/api/ui/document.ts',
   );
 
   process.stdout.write('Asset generation complete.\n');
