@@ -19,7 +19,7 @@ import { PrismaAppIconStore } from './developers/app-icon-store.js';
 import { PrismaAppManager } from './developers/app-management.js';
 import { resolveOwnerProfile } from './developers/developer-identifier.js';
 import { PrismaDeveloperAccessRepository } from './developers/developer-repository.js';
-import { ensureConsoleClient } from './developers/console-client.js';
+import { ensureAccountClient, ensureConsoleClient } from './developers/console-client.js';
 import { DeveloperSessionService } from './developers/session-service.js';
 import { RedisDeveloperSessionStore } from './developers/session-store.js';
 import type { PrismaClient } from './generated/prisma/client.js';
@@ -29,7 +29,11 @@ import { createRedisClient } from './infrastructure/redis.js';
 import { getErrorKind } from './logging/error-kind.js';
 import { createLogger } from './logging/logger.js';
 import { RedisMinecraftCache } from './mojang/cache.js';
-import { HttpMojangClient, type MojangLogger } from './mojang/client.js';
+import {
+  HttpMojangClient,
+  PUBLIC_MOJANG_REQUESTS_PER_MINUTE,
+  type MojangLogger,
+} from './mojang/client.js';
 import { HttpDefaultSkinStore } from './mojang/default-skins.js';
 import { HttpSkinStore } from './mojang/skin-store.js';
 import { startGhostServer, type MinecraftGhostServer } from './mc-server/ghost-server.js';
@@ -77,7 +81,14 @@ async function main(): Promise<void> {
       },
     };
     const mojangCache = new RedisMinecraftCache(cacheRedis);
-    const players = new HttpMojangClient({ cache: mojangCache, logger: mojangLogger });
+    // Public avatar and profile traffic has its own allowance and cooldown, so it
+    // cannot stop the lookups that sign-in depends on.
+    const players = new HttpMojangClient({
+      cache: mojangCache,
+      logger: mojangLogger,
+      requestsPerMinute: PUBLIC_MOJANG_REQUESTS_PER_MINUTE,
+    });
+    const verificationPlayers = new HttpMojangClient({ cache: mojangCache, logger: mojangLogger });
     const skins = new HttpSkinStore({ cache: mojangCache, logger });
     const avatars = new CachedAvatarService({
       cache: mojangCache,
@@ -91,12 +102,16 @@ async function main(): Promise<void> {
     const skinVerification = new SkinVerificationService(
       new RedisSkinVerificationStore(redis),
       verification,
-      players,
-      skins,
+      verificationPlayers,
+      new HttpSkinStore({ cache: mojangCache, logger }),
       verifiedUsers,
       logger,
     );
-    const verificationResolver = new VerificationResolver(verification, verifiedUsers, players);
+    const verificationResolver = new VerificationResolver(
+      verification,
+      verifiedUsers,
+      verificationPlayers,
+    );
     const microsoftVerification = new MicrosoftOAuthVerificationService(
       new HttpMicrosoftOAuthClient({
         clientId: microsoftCredentials.clientId,
@@ -112,6 +127,7 @@ async function main(): Promise<void> {
         baseDomain: environment.minecraftBaseDomain,
         host: environment.minecraftHost,
         port: environment.minecraftPort,
+        signInHost: new URL(environment.oidcIssuer).host,
       },
       {
         logger,
@@ -140,7 +156,8 @@ async function main(): Promise<void> {
       developerSessionKey,
     );
     const consoleClient = await ensureConsoleClient(database, environment.oidcIssuer, owner?.uuid);
-    const clients = new PrismaClientDirectory(database);
+    await ensureAccountClient(database, environment.oidcIssuer);
+    const clients = new PrismaClientDirectory(database, logger);
     const oauth = createOAuthRuntime(
       {
         clientNames: clients,

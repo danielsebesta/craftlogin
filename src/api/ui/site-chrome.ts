@@ -10,19 +10,14 @@ export function siteHeader(current: SitePage): DocumentHeader {
   const strings = english.landing.navigation;
   const items: DocumentNavigationItem[] = [
     {
-      href: '/account',
-      icon: 'user',
-      label: strings.account,
-      ...(current === '/account' ? { current: true as const } : {}),
-    },
-    { href: '/developers', icon: 'key', label: strings.developers },
-    {
+      current: current === '/docs/',
       href: '/docs/',
       icon: 'bookOpen',
       label: strings.documentation,
-      ...(current === '/docs/' ? { current: true as const } : {}),
     },
     { href: SOURCE_URL, icon: 'github', label: strings.github },
+    { current: current === '/account', href: '/account', icon: 'user', label: strings.account },
+    { button: true, href: '/developers', icon: 'briefcase', label: strings.developers },
   ];
   return {
     brand: strings.brand,

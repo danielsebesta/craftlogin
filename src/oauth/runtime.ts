@@ -38,16 +38,21 @@ export function createOAuthRuntime(
   interactions: OAuthInteractionService;
   provider: ReturnType<typeof createCraftLoginProvider>;
 } {
+  const accounts = new PrismaAccountUserStore(database);
   const provider = createCraftLoginProvider({
     adapter: createOidcAdapterFactory(database, redis),
     cookieKeys: config.cookieKeys,
-    findAccount: createAccountLookup(new PrismaAccountUserStore(database), {
+    findAccount: createAccountLookup(accounts, {
       issuer: config.issuer,
       ...(config.usernames === undefined ? {} : { usernames: config.usernames }),
     }),
     issuer: config.issuer,
     jwks: config.jwks,
     renderError: config.renderError,
+    skinSessions: {
+      allowsSkinSession: async (clientId: string): Promise<boolean> =>
+        (await config.clientNames?.findClient(clientId))?.skinVerificationEnabled === true,
+    },
     ...(config.logoutSource === undefined ? {} : { logoutSource: config.logoutSource }),
     ...(config.postLogoutSuccessSource === undefined
       ? {}
@@ -57,7 +62,7 @@ export function createOAuthRuntime(
 
   return {
     interactions: new OAuthInteractionService(
-      new ProviderInteractionGateway(provider),
+      new ProviderInteractionGateway(provider, accounts),
       verification,
       config.logger,
       config.skinVerification,

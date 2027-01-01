@@ -4,9 +4,10 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 
 import { english } from '../locales/en.js';
 import { getErrorKind } from '../logging/error-kind.js';
-import { ApiError } from './errors.js';
+import { ApiError, ERROR_PAGE_HEADERS, errorPageFor } from './errors.js';
 import {
   authorizeRateLimit,
+  logoutRateLimit,
   publicOidcRateLimit,
   tokenEndpointGlobalRateLimit,
   tokenRateLimit,
@@ -33,10 +34,15 @@ export type OidcHttpHandler = (
   response: ServerResponse,
 ) => Promise<void> | void;
 
-export function registerOidcHttpRoutes(server: FastifyInstance, handler: OidcHttpHandler): void {
-  const forward = createOidcForwarder(handler);
+export function registerOidcHttpRoutes(
+  server: FastifyInstance,
+  handler: OidcHttpHandler,
+  issuer: string,
+): void {
+  const forward = createOidcForwarder(handler, issuer);
   const limitTokenRequests = server.rateLimit(tokenRateLimit);
   const limitAuthorizeRequests = server.rateLimit(authorizeRateLimit);
+  const limitLogoutRequests = server.rateLimit(logoutRateLimit);
   const limitPublicOidcRequests = server.rateLimit(publicOidcRateLimit);
   // Hook limiters skip the chain once one runs, so the shared ceiling uses
   // createRateLimit(), which only inspects the store.
@@ -98,14 +104,14 @@ export function registerOidcHttpRoutes(server: FastifyInstance, handler: OidcHtt
   server.route({
     handler: unreachableOidcHandler,
     method: ['GET', 'POST'],
-    onRequest: [limitPublicOidcRequests, forward],
+    onRequest: [limitLogoutRequests, forward],
     schema: oauthEndSessionRouteSchema,
     url: '/oauth2/logout',
   });
   server.route({
     handler: unreachableOidcHandler,
     method: 'POST',
-    onRequest: [limitPublicOidcRequests, forward],
+    onRequest: [limitLogoutRequests, forward],
     schema: oauthEndSessionConfirmRouteSchema,
     url: '/oauth2/logout/confirm',
   });
@@ -162,12 +168,17 @@ export function registerOidcHttpRoutes(server: FastifyInstance, handler: OidcHtt
 
 function createOidcForwarder(
   handler: OidcHttpHandler,
+  issuer: string,
 ): (request: FastifyRequest, reply: FastifyReply) => Promise<void> {
+  const issuerHost = new URL(issuer).host;
   return async (request, reply): Promise<void> => {
     // Koa has a boolean proxy switch; pass only Fastify's topology-validated values.
     request.raw.headers['x-forwarded-for'] = request.ip;
     request.raw.headers['x-forwarded-proto'] = request.protocol;
-    request.raw.headers['x-forwarded-host'] = request.host;
+    // oidc-provider builds discovery and resume URLs from the host, so a client
+    // supplied value would be reflected into responses a cache may store.
+    request.raw.headers['x-forwarded-host'] = issuerHost;
+    request.raw.headers.host = issuerHost;
     reply.hijack();
     // The provider writes directly to the raw response, so the fallback CSP
     // and frame policy helmet cannot supply are applied here; headers the
@@ -183,6 +194,16 @@ function createOidcForwarder(
       if (!reply.raw.headersSent) {
         reply.raw.statusCode = 500;
         reply.raw.setHeader('cache-control', 'no-store');
+        const page = errorPageFor(request, {
+          message: english.api.oauthServerError,
+          statusCode: 500,
+        });
+        if (page !== undefined) {
+          reply.raw.setHeaders(new Map(Object.entries(ERROR_PAGE_HEADERS)));
+          reply.raw.setHeader('content-type', 'text/html; charset=utf-8');
+          reply.raw.end(page);
+          return;
+        }
         reply.raw.setHeader('content-type', 'application/json; charset=utf-8');
       }
       if (!reply.raw.writableEnded) {

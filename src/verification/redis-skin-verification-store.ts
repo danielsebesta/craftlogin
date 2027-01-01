@@ -101,7 +101,7 @@ export interface SkinVerificationChallengeInput {
   readonly height: 32 | 64;
   readonly markerHash: string;
   readonly model: 'classic' | 'slim';
-  /** The unmodified source skin, retained only for this five-minute challenge. */
+  /** The player's own skin, kept only for this challenge. Absent for a default skin. */
   readonly originalBody?: Buffer;
   readonly userUuid: string;
   readonly username: string;

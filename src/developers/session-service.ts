@@ -37,7 +37,14 @@ export class DeveloperSessionService {
   public constructor(
     private readonly sessions: Pick<
       RedisDeveloperSessionStore,
-      'create' | 'keyIdFor' | 'listForUser' | 'read' | 'revoke' | 'revokeByKeyId' | 'rotateRole'
+      | 'create'
+      | 'keyIdFor'
+      | 'listForUser'
+      | 'read'
+      | 'revoke'
+      | 'revokeAllForUser'
+      | 'revokeByKeyId'
+      | 'rotateRole'
     >,
     private readonly developers: Pick<DeveloperAccessRepository, 'find'>,
     private readonly logger: DeveloperSessionLogger,
@@ -151,6 +158,11 @@ export class DeveloperSessionService {
     }
     await this.sessions.revokeByKeyId(sessionKeyId);
     return true;
+  }
+
+  /** Used when access ends, so a later grant cannot bring old sessions back. */
+  public async revokeAll(userUuid: string): Promise<void> {
+    await this.sessions.revokeAllForUser(userUuid);
   }
 
   public verifyCsrf(sessionId: string, candidate: string): boolean {

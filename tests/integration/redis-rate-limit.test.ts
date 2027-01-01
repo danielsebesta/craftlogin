@@ -59,9 +59,13 @@ describe('Redis-backed API rate limits', (): void => {
     await registerRateLimiting(api, redis, `${namespace}oauth:`);
     registerSharedSchemas(api);
     registerErrorHandling(api);
-    registerOidcHttpRoutes(api, (_request, response): void => {
-      response.end('ok');
-    });
+    registerOidcHttpRoutes(
+      api,
+      (_request, response): void => {
+        response.end('ok');
+      },
+      'https://craftlogin.test',
+    );
     await api.ready();
     expect((await api.inject('/oauth2/jwks')).statusCode).toBe(200);
     const publicKey = (await redis.keys(`${namespace}oauth:*`)).find((key) =>
@@ -157,12 +161,19 @@ async function buildServer(redis: Redis, namespace: string): Promise<FastifyInst
     icons: { findIcon: unavailable },
     accessTokens: { authenticate: unavailable },
     appManager: {
+      countOwned: unavailable,
+      countPendingReview: unavailable,
       decideVerification: unavailable,
+      find: unavailable,
       list: unavailable,
+      listAll: unavailable,
+      listPendingReview: unavailable,
+      listSummaries: unavailable,
       remove: unavailable,
       removeIcon: unavailable,
       resetSecret: unavailable,
       setIcon: unavailable,
+      setSkinVerification: unavailable,
       requestVerification: unavailable,
       updateRedirectUris: unavailable,
     },
@@ -185,7 +196,6 @@ async function buildServer(redis: Redis, namespace: string): Promise<FastifyInst
     cookieKeys: ['a'.repeat(32), 'b'.repeat(32)],
     database: {
       oidcGrant: { updateMany: unavailable, findMany: unavailable },
-      user: { deleteMany: unavailable },
     },
     developerAuthentication: {
       authenticate: (): Promise<undefined> => Promise.resolve(undefined),
@@ -198,14 +208,20 @@ async function buildServer(redis: Redis, namespace: string): Promise<FastifyInst
     developerSessions: {
       create: unavailable,
       list: (): Promise<never[]> => Promise.resolve([]),
+      revokeAll: (): Promise<void> => Promise.resolve(),
       revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
     },
     developers: {
+      block: unavailable,
+      deleteAccount: unavailable,
+      ensure: unavailable,
       find: unavailable,
       grant: unavailable,
       list: unavailable,
-      revoke: unavailable,
+      previewAccountDeletion: unavailable,
+      setRole: unavailable,
       setVerified: unavailable,
+      unblock: unavailable,
     },
     httpPort: 3000,
     interactions: {
@@ -223,7 +239,7 @@ async function buildServer(redis: Redis, namespace: string): Promise<FastifyInst
     rateLimitRedis: redis,
     readiness: { check: (): Promise<void> => Promise.resolve() },
     redis,
-    users: { findCurrentUser: unavailable },
+    users: { findCurrentUser: unavailable, findStoredUsernames: unavailable },
   });
   await server.ready();
   return server;

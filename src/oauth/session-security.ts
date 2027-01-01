@@ -5,6 +5,9 @@ import type { KoaContextWithOIDC, Session } from 'oidc-provider';
 
 export const SESSION_ABSOLUTE_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const SESSION_SLIDING_TTL_SECONDS = 12 * 60 * 60;
+// A session without an account only carries a sign-out from its page to its confirmation, and
+// anyone can create one, so it must not stay in the shared noeviction Redis.
+export const ANONYMOUS_SESSION_TTL_SECONDS = 5 * 60;
 
 export function sessionPastAbsoluteLifetime(payload: { readonly iat?: unknown }): boolean {
   return (
@@ -35,7 +38,9 @@ export function calculateSessionTtl(iat: number | undefined, nowEpochSeconds: nu
 }
 
 export function oidcSessionTtl(_context: KoaContextWithOIDC, session: Session): number {
-  return calculateSessionTtl(session.iat, Math.floor(Date.now() / 1_000));
+  return session.accountId === undefined
+    ? ANONYMOUS_SESSION_TTL_SECONDS
+    : calculateSessionTtl(session.iat, Math.floor(Date.now() / 1_000));
 }
 
 // Signals fingerprint the network, never the address: the IP is first

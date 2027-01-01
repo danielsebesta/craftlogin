@@ -1,124 +1,77 @@
 import { english } from '../locales/en.js';
-import { escapeHtml } from './html.js';
-import { renderPageDocument } from './ui/document.js';
-import { renderIcon, renderMicrosoftIcon } from './ui/icons.js';
-
-interface MicrosoftOAuthFailurePageInput {
-  readonly interactionId: string;
-  readonly kind: 'ownership-required';
-  readonly homeUrl: string;
-}
-
-interface MicrosoftOAuthUnavailablePageInput {
-  readonly interactionId: string;
-  readonly kind: 'temporarily-unavailable';
-  readonly homeUrl: string;
-}
-
-interface MicrosoftOAuthRejectedPageInput {
-  readonly interactionId: string;
-  readonly kind: 'rejected';
-  readonly homeUrl: string;
-}
-
-interface MicrosoftOAuthExpiredPageInput {
-  readonly kind: 'expired';
-  readonly homeUrl?: string;
-}
+import { HOME_ACTION } from './ui/message-card.js';
+import { renderOAuthErrorPage } from './ui/oauth-error-page.js';
 
 export type MicrosoftOAuthResultPageInput =
-  | MicrosoftOAuthFailurePageInput
-  | MicrosoftOAuthUnavailablePageInput
-  | MicrosoftOAuthRejectedPageInput
-  | MicrosoftOAuthExpiredPageInput;
+  | {
+      readonly interactionId: string;
+      readonly kind: 'ownership-required' | 'rejected' | 'temporarily-unavailable';
+    }
+  /** The interaction is unknown when the transaction cookie is missing or damaged. */
+  | { readonly interactionId?: string; readonly kind: 'expired' };
 
 export function renderMicrosoftOAuthResultPage(input: MicrosoftOAuthResultPageInput): string {
   const strings = english.interaction.microsoft;
-  const interactionId = input.kind === 'expired' ? undefined : input.interactionId;
-  const interactionPath =
-    interactionId === undefined ? undefined : `/interaction/${encodeURIComponent(interactionId)}`;
-  const homeUrl = input.homeUrl ?? '/';
-  const action = renderAction(input, interactionPath, homeUrl);
-  const heading = renderHeading(input);
-  const lead = renderLead(input);
-  const title = renderTitle(input);
+  const page = { brand: english.interaction.brand, footer: english.interaction.footer };
+  if (input.interactionId === undefined) {
+    return renderOAuthErrorPage({
+      ...page,
+      action: HOME_ACTION,
+      heading: strings.expiredHeading,
+      lead: strings.expiredLead,
+      title: strings.expiredHeading,
+    });
+  }
 
-  return renderPageDocument({
-    content: `      <section class="card consent-card" aria-labelledby="microsoft-result-heading">
-        <div class="consent-title">
-          <h1 class="icon-heading" id="microsoft-result-heading">${renderIcon('warning', 'heading-icon')}${escapeHtml(heading)}</h1>
-          <p class="lead">${escapeHtml(lead)}</p>
-        </div>
-        <div class="consent-actions">${action}
-        </div>
-        <p class="field-hint icon-note">${renderIcon('lock', 'list-icon')}<span>${escapeHtml(strings.privacyNote)}</span></p>
-      </section>`,
-    footer: [english.interaction.footer],
-    header: { brand: english.interaction.brand },
-    layout: 'narrow',
-    mainClass: 'page-column signin',
-    stylesheet: '/assets/interaction.css',
-    title,
+  const interactionPath = `/interaction/${encodeURIComponent(input.interactionId)}`;
+  if (input.kind === 'expired') {
+    return renderOAuthErrorPage({
+      ...page,
+      action: {
+        href: interactionPath,
+        kind: 'link',
+        label: strings.otherMethodButton,
+        primary: true,
+      },
+      heading: strings.expiredHeading,
+      lead: strings.expiredMethodLead,
+      title: strings.expiredHeading,
+    });
+  }
+
+  const { heading, lead } = failureText(input.kind);
+  return renderOAuthErrorPage({
+    ...page,
+    action: {
+      href: `${interactionPath}/microsoft/start`,
+      icon: 'microsoft',
+      kind: 'link',
+      label: strings.retryButton,
+      primary: true,
+    },
+    heading,
+    lead,
+    note: strings.privacyNote,
+    secondaryAction: {
+      href: interactionPath,
+      kind: 'link',
+      label: strings.otherMethodButton,
+    },
+    title: heading,
   });
 }
 
-function renderAction(
-  input: MicrosoftOAuthResultPageInput,
-  interactionPath: string | undefined,
-  homeUrl: string,
-): string {
+function failureText(kind: 'ownership-required' | 'rejected' | 'temporarily-unavailable'): {
+  readonly heading: string;
+  readonly lead: string;
+} {
   const strings = english.interaction.microsoft;
-  if (input.kind !== 'expired' && interactionPath !== undefined) {
-    return `
-        <a class="button" href="${interactionPath}/microsoft/start">${renderMicrosoftIcon('button-icon')}${escapeHtml(strings.retryButton)}</a>
-        <a class="button button-secondary" href="${escapeHtml(homeUrl)}">${renderIcon('gamepad', 'button-icon')}${escapeHtml(strings.otherMethodButton)}</a>`;
-  }
-  if (input.kind === 'expired' && interactionPath === undefined) {
-    return `
-        <a class="button" href="/">${renderIcon('home', 'button-icon')}${escapeHtml(strings.homeButton)}</a>`;
-  }
-  return `
-        <a class="button button-secondary" href="${escapeHtml(homeUrl)}">${renderIcon('gamepad', 'button-icon')}${escapeHtml(strings.otherMethodButton)}</a>`;
-}
-
-function renderHeading(input: MicrosoftOAuthResultPageInput): string {
-  const strings = english.interaction.microsoft;
-  switch (input.kind) {
+  switch (kind) {
     case 'ownership-required':
-      return strings.ownershipHeading;
-    case 'temporarily-unavailable':
-      return strings.unavailableHeading;
+      return { heading: strings.ownershipHeading, lead: strings.ownershipLead };
     case 'rejected':
-      return strings.rejectedHeading;
-    case 'expired':
-      return strings.expiredHeading;
-  }
-}
-
-function renderLead(input: MicrosoftOAuthResultPageInput): string {
-  const strings = english.interaction.microsoft;
-  switch (input.kind) {
-    case 'ownership-required':
-      return strings.ownershipLead;
+      return { heading: strings.rejectedHeading, lead: strings.rejectedLead };
     case 'temporarily-unavailable':
-      return english.api.errors.microsoftSignInUnavailable;
-    case 'rejected':
-      return english.api.errors.microsoftSignInRejected;
-    case 'expired':
-      return english.api.errors.microsoftStateInvalid;
-  }
-}
-
-function renderTitle(input: MicrosoftOAuthResultPageInput): string {
-  const strings = english.interaction.microsoft;
-  switch (input.kind) {
-    case 'ownership-required':
-      return strings.ownershipTitle;
-    case 'temporarily-unavailable':
-      return strings.unavailableTitle;
-    case 'rejected':
-      return strings.rejectedTitle;
-    case 'expired':
-      return strings.expiredTitle;
+      return { heading: strings.unavailableHeading, lead: strings.unavailableLead };
   }
 }

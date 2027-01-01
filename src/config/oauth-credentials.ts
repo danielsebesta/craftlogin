@@ -40,6 +40,15 @@ export function loadOAuthCredentials(
   nodeEnvironment: 'development' | 'production' | 'test',
 ): OAuthCredentials {
   const rawCookieKeys = source['OIDC_COOKIE_KEYS'];
+  // The built-in keys are public, and NODE_ENV defaults to development. Anyone could
+  // forge sessions on a deployment that is reachable under a real host name.
+  if (
+    rawCookieKeys === undefined &&
+    nodeEnvironment === 'development' &&
+    !isLoopbackIssuer(source['OIDC_ISSUER'])
+  ) {
+    throw new Error('OIDC_COOKIE_KEYS is required when OIDC_ISSUER is not a loopback address');
+  }
   const cookieKeys = cookieKeysSchema.parse(
     rawCookieKeys === undefined
       ? nodeEnvironment === 'production'
@@ -58,6 +67,14 @@ export function loadOAuthCredentials(
           : createDevelopmentJwks()
         : parseJwks(rawJwks),
   };
+}
+
+function isLoopbackIssuer(issuer: string | undefined): boolean {
+  if (issuer === undefined) {
+    return true;
+  }
+  const hostname = URL.parse(issuer)?.hostname;
+  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]';
 }
 
 function parseJwks(raw: string): JWKS {

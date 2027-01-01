@@ -12,6 +12,14 @@ Use OpenID Connect Authorization Code Flow through a maintained OIDC library. Cr
 - [OpenAPI](https://craftlogin.com/openapi.yaml): CraftLogin HTTP API reference outside the standard OIDC protocol.
 - [Developer Console](https://craftlogin.com/developers): Register public or confidential applications with exact redirect URIs and a 64×64 PNG application icon.
 
+## Registration
+
+- Open to every player. The developer signs in to the Developer Console with a Minecraft: Java Edition account, by joining the server or with Microsoft. No approval is needed and it is free.
+- A developer can own up to 25 applications. An application name cannot contain "CraftLogin", a web address or emoji.
+- A person has to do this in a browser. Ask the user for the client ID; do not try to register an application for them.
+- The verified badge is an optional manual review. It never changes what an application can do.
+- An administrator can block a developer. Their applications then stop signing players in.
+
 ## Identity
 
 - Request `openid profile`.
@@ -22,6 +30,6 @@ Use OpenID Connect Authorization Code Flow through a maintained OIDC library. Cr
 
 ## Optional
 
-- Request `offline_access` only when refresh tokens are genuinely required.
+- Request `offline_access` only when refresh tokens are genuinely required, together with `prompt=consent`. Without that prompt no refresh token is issued.
 - Prefer discovery metadata over hard-coded endpoint paths.
 - Do not log codes, tokens, secrets, state, nonce, PKCE verifiers, cookies, or complete callback URLs.
