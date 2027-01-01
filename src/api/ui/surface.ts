@@ -1,3 +1,21 @@
+import { pixelDither, pixelFrame } from './pixel.js';
+
+// Seven steps of two pixels to the point and back, as an outline.
+const chevronSteps = [0, 1, 2, 3, 2, 1, 0];
+const chevron = [
+  ...chevronSteps.flatMap((step, row): string[] => [
+    `${(step * 2 + 4).toString()}px ${(row * 2).toString()}px`,
+    `${(step * 2 + 4).toString()}px ${(row * 2 + 2).toString()}px`,
+  ]),
+  ...chevronSteps
+    .map((step, row): string[] => [
+      `${(step * 2).toString()}px ${(row * 2 + 2).toString()}px`,
+      `${(step * 2).toString()}px ${(row * 2).toString()}px`,
+    ])
+    .reverse()
+    .flat(),
+].join(', ');
+
 /** For renderMessageCard, which is the card of every page that reports or asks one thing. */
 export const messageCardStyles = `
 .consent-card {
@@ -7,7 +25,7 @@ export const messageCardStyles = `
 
 .consent-title {
   display: grid;
-  gap: var(--s3);
+  gap: var(--s2);
   min-width: 0;
   text-align: center;
 }
@@ -24,7 +42,10 @@ export const messageCardStyles = `
 .message-icon {
   width: 3rem;
   height: 3rem;
-  margin-inline: auto;
+  padding: var(--s3);
+  margin: 0 auto var(--s2);
+  background: var(--surface-raised);
+  clip-path: var(--pixel-clip);
 }
 
 .message-icon-danger {
@@ -39,21 +60,22 @@ export const messageCardStyles = `
   color: var(--accent);
 }
 
-/* Closing bar of the card. The main action comes first in the markup, so it is drawn from the
-   right on wide screens and on top on phones. */
+/* Browsers leave the colors of an SVG alone, also its background. */
+@media (forced-colors: active) {
+  .message-icon {
+    color: CanvasText;
+    background: Canvas;
+  }
+}
+
+/* The main action comes first in the markup and is drawn on the right, on phones on top. */
 .consent-actions {
   display: flex;
   flex-direction: row-reverse;
-  flex-wrap: wrap;
   gap: var(--s3);
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--s4) var(--panel-padding);
-  margin: 0 calc(-1 * var(--panel-padding)) calc(-1 * var(--panel-padding));
-  background: var(--bg);
 }
 
-.consent-actions > .button:only-child {
+.consent-actions > * {
   flex: 1;
 }
 
@@ -62,6 +84,7 @@ export const messageCardStyles = `
   display: grid;
   gap: var(--s3);
   padding: 0;
+  font-size: var(--t-sm);
   list-style: none;
 }
 
@@ -75,17 +98,8 @@ export const messageCardStyles = `
 }
 
 @media (max-width: 40rem) {
-  .consent-card {
-    gap: var(--s4);
-  }
-
   .consent-actions {
     flex-direction: column;
-    align-items: stretch;
-  }
-
-  .consent-actions .button {
-    width: 100%;
   }
 }
 `;
@@ -93,10 +107,6 @@ export const messageCardStyles = `
 export const signInSurfaceStyles = `${messageCardStyles}
 .signin {
   padding-block: var(--s5) var(--s6);
-}
-
-.consent-actions > .signin-cancel {
-  margin-right: auto;
 }
 
 .signin-head {
@@ -113,17 +123,23 @@ export const signInSurfaceStyles = `${messageCardStyles}
   margin-bottom: var(--s2);
 }
 
-/* Five squares. Firefox draws them too thin with a repeating gradient. */
+/* Three dots that pass a light on. Browsers round the steps of a repeating gradient, so each dot is
+   drawn by itself. */
 .signin-connector {
-  width: 3.25rem;
+  --dot: linear-gradient(var(--line-strong), var(--line-strong));
+  --lit: linear-gradient(var(--accent), var(--accent));
+  width: 2rem;
   height: 0.25rem;
-  background: linear-gradient(to right, var(--line-strong) 0.25rem, transparent 0.25rem) 0 0 /
-    0.75rem 100%;
+  background:
+    var(--dot) left / 0.25rem 100% no-repeat,
+    var(--dot) center / 0.25rem 100% no-repeat,
+    var(--dot) right / 0.25rem 100% no-repeat;
 }
 
 @media (forced-colors: active) {
   .signin-connector {
-    background-image: linear-gradient(to right, CanvasText 0.25rem, transparent 0.25rem);
+    --dot: linear-gradient(CanvasText, CanvasText);
+    --lit: linear-gradient(Highlight, Highlight);
     forced-color-adjust: none;
   }
 }
@@ -136,17 +152,13 @@ export const signInSurfaceStyles = `${messageCardStyles}
 }
 
 .signin-face-unknown {
-  color: var(--line-strong);
-  outline: 2px solid var(--line-strong);
-  outline-offset: -2px;
+  color: var(--line);
+  background: var(--surface-raised);
 }
 
 .signin-prefix,
 .signin-owner {
   color: var(--muted);
-}
-
-.signin-owner {
   font-size: var(--t-sm);
 }
 
@@ -195,7 +207,8 @@ export const signInSurfaceStyles = `${messageCardStyles}
 
 .signin-access h2,
 .signin-details h2 {
-  font-size: var(--t-base);
+  font-family: var(--font-sans);
+  font-size: var(--t-sm);
 }
 
 .signin-receives .list-icon {
@@ -207,17 +220,18 @@ export const signInSurfaceStyles = `${messageCardStyles}
   color: var(--muted);
 }
 
-.signin-details,
-.signin-facts {
+.signin-details {
   color: var(--muted);
   font-size: var(--t-sm);
 }
 
+/* As high as a control for a finger, and one line high for the layout. */
 .signin-details summary {
   display: flex;
   gap: var(--s3);
   align-items: center;
-  min-height: 1.5rem;
+  min-height: var(--control-height);
+  margin-block: calc((1.5rem - var(--control-height)) / 2);
   cursor: pointer;
   list-style: none;
 }
@@ -226,18 +240,26 @@ export const signInSurfaceStyles = `${messageCardStyles}
   display: none;
 }
 
-.signin-details summary::before {
-  width: 1.5rem;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  text-align: center;
-  content: "+";
-  content: "+" / "";
+/* The icon set has no chevron. Without text, a screen reader has no sign to announce. */
+.signin-details summary::before,
+.method-option::after {
+  flex: none;
+  width: 0.625rem;
+  height: 0.875rem;
+  content: "";
+  background: var(--muted);
+  clip-path: polygon(${chevron});
+  transition: rotate var(--motion-duration) steps(2);
 }
 
-.signin-details[open] summary::before {
-  content: "\\2212";
-  content: "\\2212" / "";
+/* Takes the width of an icon, so the text lines up with the rows above. */
+.signin-details summary::before {
+  margin-inline: 0.4375rem;
+}
+
+.signin-details[open] summary::before,
+.method-item:has(input:checked) .method-option::after {
+  rotate: 90deg;
 }
 
 .signin-details summary:hover {
@@ -252,13 +274,18 @@ export const signInSurfaceStyles = `${messageCardStyles}
   color: var(--text);
 }
 
+/* Closes the card on every step: where the player goes next and who checked the application. */
 .signin-facts {
   gap: var(--s1);
+  padding-top: var(--s4);
+  color: var(--muted);
+  font-size: var(--t-sm);
+  border-top: 2px solid var(--line);
 }
 
 .signin-facts code {
   color: var(--text);
-  font-weight: 700;
+  font-weight: var(--weight-strong);
 }
 
 .signin-fact-warning,
@@ -270,18 +297,27 @@ export const signInSurfaceStyles = `${messageCardStyles}
 .signin-identity {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--s3);
+  gap: var(--s1) var(--s3);
   align-items: center;
+  padding: var(--s3) var(--s4);
+  background: var(--surface-raised);
+  clip-path: var(--pixel-clip);
 }
 
-.signin-identity h2 {
-  font-size: var(--t-base);
+.signin-identity h2,
+.signin-identity p:not(.signin-player) {
+  font-family: var(--font-sans);
+  color: var(--muted);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
 }
 
 .signin-player {
   grid-column: 1 / -1;
-  font-size: var(--t-lg);
-  font-weight: 700;
+  font-size: var(--t-xl);
+  font-weight: var(--weight-strong);
+  line-height: 1.25;
+  font-family: var(--font-pixel);
 }
 
 /* Drawn beside the question, although it comes after the name in the markup. */
@@ -289,9 +325,11 @@ export const signInSurfaceStyles = `${messageCardStyles}
   grid-area: 1 / 2;
 }
 
+/* As high as a control for a finger, and one line high for the layout. */
 .signin-switch {
-  min-height: 2rem;
+  min-height: var(--control-height);
   padding: 0;
+  margin-block: calc((1.5rem - var(--control-height)) / 2);
   color: var(--muted);
   font-size: var(--t-sm);
   text-decoration: underline;
@@ -305,23 +343,28 @@ export const signInSurfaceStyles = `${messageCardStyles}
   color: var(--text);
 }
 
+/* The indent makes up for the space that follows the last letter, so the code is centered. */
 .signin-code {
-  font-family: var(--font-mono);
-  font-size: var(--t-xl);
+  min-height: 3.5rem;
+  font-size: var(--t-2xl);
+  font-weight: var(--weight-strong);
   line-height: 1.25;
-  letter-spacing: 0.25em;
+  letter-spacing: 0.3em;
   text-align: center;
+  text-indent: 0.3em;
+  font-family: var(--font-pixel-mono);
 }
 
 .signin-methods legend {
   margin-bottom: var(--s3);
+  font-weight: var(--weight-strong);
+  font-family: var(--font-pixel);
   font-size: var(--t-lg);
-  font-weight: 700;
 }
 
 .method-item {
-  background: var(--bg);
-  border: 1px solid var(--line);
+  --edge: var(--line);
+  ${pixelFrame}
 }
 
 .method-item + .method-item {
@@ -333,30 +376,45 @@ export const signInSurfaceStyles = `${messageCardStyles}
   gap: var(--s3);
   align-items: center;
   min-width: 0;
-  padding: var(--s3);
+  padding: var(--s3) var(--s4) var(--s3) var(--s3);
   cursor: pointer;
 }
 
-.method-option::after {
-  color: var(--muted);
-  font-family: var(--font-mono);
-  content: "+";
-  content: "+" / "";
+.method-option .list-icon {
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0.5rem;
+  background: var(--surface-raised);
+  clip-path: var(--pixel-clip);
+}
+
+@media (forced-colors: active) {
+  .method-option .list-icon {
+    background: Canvas;
+  }
 }
 
 .method-option:hover {
-  background: var(--surface);
+  background: ${pixelDither('var(--surface-raised)')};
+  clip-path: var(--pixel-clip-inside);
 }
 
 .method-option:has(input:focus-visible) {
   outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline-offset: -4px;
 }
 
 .method-option-text {
   display: grid;
   flex: 1;
   min-width: 0;
+  line-height: 1.4;
+}
+
+.method-option strong {
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
+  font-weight: var(--weight-medium);
 }
 
 .method-option small {
@@ -365,12 +423,7 @@ export const signInSurfaceStyles = `${messageCardStyles}
 }
 
 .method-item:has(input:checked) {
-  border-color: var(--control);
-}
-
-.method-item:has(input:checked) .method-option::after {
-  content: "\\2212";
-  content: "\\2212" / "";
+  --edge: var(--line-strong);
 }
 
 /* Works without the script. A browser without :has() drops the rule and shows every panel. */
@@ -387,8 +440,25 @@ export const signInSurfaceStyles = `${messageCardStyles}
   min-width: 0;
 }
 
+.method-single h2 {
+  font-size: var(--t-lg);
+}
+
+.method-panel .steps {
+  font-size: var(--t-sm);
+}
+
+.signin-status {
+  font-size: var(--t-sm);
+  font-family: var(--font-pixel);
+}
+
+.method-panel .button {
+  font-size: var(--t-base);
+}
+
 .method-item .method-panel {
-  padding: var(--s1) var(--s3) var(--s4);
+  padding: var(--s2) var(--s4) var(--s4);
 }
 
 .signin-address-row {
@@ -396,24 +466,26 @@ export const signInSurfaceStyles = `${messageCardStyles}
   gap: var(--s2);
 }
 
-/* No grid or flex box: Firefox would put the text before and after <wbr> on lines of their own.
-   The padding makes one line as high as a control. */
+/* No grid or flex box: Firefox would put the text before and after <wbr> on lines of their own. */
 .signin-address {
   display: block;
-  padding: calc((var(--control-height) - 1.2em) / 2 - 2px) var(--s3);
+  padding: var(--s4) var(--s3);
   text-align: center;
   color: var(--text);
-  background: var(--surface);
-  border: 2px solid var(--line-strong);
-  font-size: var(--t-base);
-  font-weight: 700;
-  line-height: 1.2;
+  background-color: var(--bg);
+  --edge: var(--line);
+  ${pixelFrame}
+  font-size: var(--t-xl);
+  font-weight: var(--weight-strong);
+  line-height: 1.25;
   overflow-wrap: anywhere;
   user-select: all;
+  font-family: var(--font-pixel-mono);
 }
 
-.method-panel .steps {
-  padding-left: var(--s6);
+.method-instructions:not([hidden]) + .method-status {
+  padding-top: var(--s4);
+  border-top: 2px solid var(--line);
 }
 
 .skin-steps > li > a {
@@ -442,32 +514,22 @@ export const signInSurfaceStyles = `${messageCardStyles}
 
 .signin-status {
   display: flex;
-  gap: var(--s2);
+  gap: var(--s3);
   align-items: baseline;
-  color: var(--muted);
+  color: var(--text);
   transition: color var(--motion-duration) ease-out;
 }
 
 .signin-status::before {
   flex: none;
-  width: 0.5rem;
-  height: 0.5rem;
+  width: 0.75rem;
+  height: 0.75rem;
   content: "";
-  border: 2px solid var(--line-strong);
-}
-
-.signin-status[data-state="pending"]::before {
   background: var(--accent);
-  border-color: var(--accent);
 }
 
 .signin-status[data-state="verified"] {
   color: var(--accent);
-}
-
-.signin-status[data-state="verified"]::before {
-  background: var(--accent);
-  border-color: var(--accent);
 }
 
 .signin-status[data-state="expired"],
@@ -480,29 +542,97 @@ export const signInSurfaceStyles = `${messageCardStyles}
 .signin-status[data-state="network"]::before,
 .signin-status[data-state="stopped"]::before {
   background: var(--danger);
-  border-color: var(--danger);
+}
+
+/* While the page waits, a light runs around the square in eight steps. */
+.signin-status[data-state="pending"]::before {
+  --cell: linear-gradient(var(--accent), var(--accent));
+  --trail: linear-gradient(var(--line-strong), var(--line-strong));
+  background:
+    var(--cell) 0 0 / 4px 4px no-repeat,
+    var(--trail) 0 50% / 4px 4px no-repeat,
+    var(--surface-raised);
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .signin-status[data-state="pending"]::before {
-    animation: signin-pulse 1.6s ease-in-out infinite;
+    animation: signin-wait 0.96s steps(1) infinite;
+  }
+
+  .signin-connector {
+    animation: signin-pass 1.2s steps(1) infinite;
   }
 }
 
-@keyframes signin-pulse {
-  0%,
-  100% {
-    opacity: 1;
+@keyframes signin-wait {
+  0% {
+    background-position: 0 0, 0 50%, 0 0;
+  }
+
+  12.5% {
+    background-position: 50% 0, 0 0, 0 0;
+  }
+
+  25% {
+    background-position: 100% 0, 50% 0, 0 0;
+  }
+
+  37.5% {
+    background-position: 100% 50%, 100% 0, 0 0;
   }
 
   50% {
-    opacity: 0.25;
+    background-position: 100% 100%, 100% 50%, 0 0;
   }
+
+  62.5% {
+    background-position: 50% 100%, 100% 100%, 0 0;
+  }
+
+  75% {
+    background-position: 0 100%, 50% 100%, 0 0;
+  }
+
+  87.5% {
+    background-position: 0 50%, 0 100%, 0 0;
+  }
+}
+
+@keyframes signin-pass {
+  0%,
+  100% {
+    background-image: var(--lit), var(--dot), var(--dot);
+  }
+
+  25% {
+    background-image: var(--dot), var(--lit), var(--dot);
+  }
+
+  50% {
+    background-image: var(--dot), var(--dot), var(--lit);
+  }
+
+  75% {
+    background-image: var(--dot), var(--dot), var(--dot);
+  }
+}
+
+/* Cancel is as wide as its label, so the button that grants access is the large one. */
+.signin-card .consent-actions {
+  flex-direction: row-reverse;
+}
+
+.signin-card .signin-cancel:not(:only-child) {
+  flex: none;
+}
+
+.signin-card .consent-actions form > .button {
+  width: 100%;
 }
 
 /* A laptop shows the confirmation of an application with a long name on one screen. */
 @media (max-height: 60rem) {
-  .consent-card {
+  .signin-card {
     gap: var(--s4);
   }
 }
@@ -513,25 +643,45 @@ export const signInSurfaceStyles = `${messageCardStyles}
   }
 
   /* Keeps Continue on a 390x844 screen for a long name, a long host and a wrong code. */
-  .consent-card:has(.signin-head) {
+  .signin-card {
     gap: var(--s3);
   }
 
-  .signin-receives,
-  .method-panel {
-    font-size: var(--t-sm);
+  .signin-card > .field,
+  .signin-access,
+  .signin-receives {
+    gap: var(--s1);
   }
 
   .method-option {
-    column-gap: var(--s2);
+    gap: var(--s2);
+    padding: var(--s2) var(--s3) var(--s2) var(--s2);
   }
 
-  .method-single h2 {
-    font-size: var(--t-base);
+  .signin-pair {
+    margin-bottom: var(--s1);
   }
 
-  .consent-actions > .signin-cancel {
-    margin-right: 0;
+  .signin-facts {
+    padding-top: var(--s3);
+  }
+
+  .signin-receives {
+    font-size: var(--t-sm);
+  }
+
+  .signin-identity {
+    row-gap: 0;
+    padding: var(--s2) var(--s3);
+  }
+
+  .signin-code {
+    min-height: 3rem;
+    font-size: var(--t-xl);
+  }
+
+  .signin-address {
+    font-size: var(--t-lg);
   }
 }
 

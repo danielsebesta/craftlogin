@@ -1379,7 +1379,7 @@ export const english = {
   },
   share: {
     // Drawn into the preview card. Run "npm run assets:generate" after changing it.
-    headline: ['Let your players', 'log in with Minecraft'],
+    headline: ['Let your players', 'log in with', 'Minecraft'],
     imageAlt: 'CraftLogin. Let your players log in with Minecraft.',
   },
 };

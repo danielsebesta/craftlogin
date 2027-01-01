@@ -4,6 +4,7 @@ import { english } from '../../locales/en.js';
 import { escapeHtml } from '../html.js';
 import { clientIdFact, nameFact, ownerFact, renderFacts, type Fact } from './facts.js';
 import { csrfField, revisionField } from './markup.js';
+import { renderPanelFoot } from './panel.js';
 import { administeredApplicationPath, applicationPath, developerPath } from './paths.js';
 import { renderConsolePage, type ConsoleLocation, type ConsoleViewer } from './shell.js';
 
@@ -23,13 +24,15 @@ function renderConfirmPage(page: ConfirmPage): string {
   const fields = page.fields === undefined ? '' : `\n            ${page.fields}`;
   return renderConsolePage({
     content: `<section class="card console-confirm" aria-labelledby="confirm-heading">
-          <h1 id="confirm-heading">${escapeHtml(page.heading)}</h1>
-          ${page.body.map((line): string => `<p>${escapeHtml(line)}</p>`).join('\n          ')}
+          <div class="console-panel-head">
+            <h1 id="confirm-heading">${escapeHtml(page.heading)}</h1>
+            ${page.body.map((line): string => `<p>${escapeHtml(line)}</p>`).join('\n            ')}
+          </div>
           ${renderFacts(page.facts)}
-          <form class="console-actions" action="${page.action.href}" method="post">
+          <form action="${page.action.href}" method="post">
             ${csrfField(page.viewer)}${fields}
-            <button class="button${page.action.danger ? ' button-danger' : ''}" type="submit">${escapeHtml(page.action.label)}</button>
-            <a class="button button-secondary" href="${page.cancelHref}">${escapeHtml(english.developer.confirm.cancel)}</a>
+            ${renderPanelFoot(`<button class="button${page.action.danger ? ' button-danger' : ''}" type="submit">${escapeHtml(page.action.label)}</button>
+              <a class="button button-secondary" href="${page.cancelHref}">${escapeHtml(english.developer.confirm.cancel)}</a>`)}
           </form>
         </section>`,
     location: page.location,

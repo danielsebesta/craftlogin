@@ -1,6 +1,7 @@
 import type { ManagedApp } from '../../developers/app-management.js';
 import { english } from '../../locales/en.js';
 import { escapeHtml } from '../html.js';
+import { renderIcon } from '../ui/icons.js';
 import {
   ALL_APPLICATIONS_PATH,
   applicationPath,
@@ -150,6 +151,11 @@ export function renderFailure(message: string | undefined): string {
   return message === undefined ? '' : renderMessage(message, true);
 }
 
+/** A standing fact about the page, not the outcome of an action, so nothing announces it. */
+export function renderReminder(message: string): string {
+  return `<p class="notice console-notice">${renderIcon('info', 'list-icon')}<span>${escapeHtml(message)}</span></p>`;
+}
+
 function renderMessage(message: string, failure: boolean): string {
-  return `<p class="notice${failure ? ' notice-error' : ''}" role="${failure ? 'alert' : 'status'}">${escapeHtml(message)}</p>`;
+  return `<p class="notice console-notice${failure ? ' notice-error' : ''}" role="${failure ? 'alert' : 'status'}">${renderIcon(failure ? 'warning' : 'check', 'list-icon')}<span>${escapeHtml(message)}</span></p>`;
 }

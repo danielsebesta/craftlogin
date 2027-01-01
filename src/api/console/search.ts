@@ -21,7 +21,7 @@ export function renderSearchForm(input: SearchFormInput): string {
       ? ''
       : `
             <a class="button button-quiet" href="${escapeHtml(input.action)}">${escapeHtml(strings.clearAction)}</a>`;
-  return `<form class="field" action="${escapeHtml(input.action)}" method="get" role="search">
+  return `<form class="field console-toolbar" action="${escapeHtml(input.action)}" method="get" role="search">
           <label for="console-search">${escapeHtml(input.label)}</label>
           <div class="console-search">
             <input id="console-search" name="q" type="search" maxlength="${input.maxLength.toString()}" autocomplete="off" spellcheck="false" aria-describedby="console-search-hint" value="${escapeHtml(input.query)}">

@@ -28,11 +28,15 @@ function playerFace(player: DemoPlayer): string {
   return `<img class="player-face" src="${escapeHtml(avatarUrl(player.uuid, 'face'))}" alt="" width="48" height="48" loading="lazy" decoding="async">`;
 }
 
-function demoWindow(icon: IconName, title: string, body: string): string {
-  return `<div class="demo-window" aria-hidden="true"><div class="demo-window-inner">
-                <div class="demo-bar">${renderIcon(icon)}<span>${escapeHtml(title)}</span></div>
+function demoWindow(frame: string): string {
+  return `<div class="demo-window" aria-hidden="true">${frame}</div>`;
+}
+
+function demoBrowser(body: string): string {
+  return demoWindow(`<div class="demo-browser">
+                <div class="demo-bar"><span class="demo-address">${renderIcon('lock')}${escapeHtml(english.landing.demo.siteAddress)}</span></div>
                 ${body}
-              </div></div>`;
+              </div>`);
 }
 
 // The first two lines come from the message the server really sends, so the demo cannot
@@ -45,14 +49,12 @@ function renderKickMessage(): string {
                   <p>${escapeHtml(signingIn)}</p>`;
 }
 
-function renderHandoff(demoPlayer: DemoPlayer): string {
+function renderFlow(demoPlayer: DemoPlayer): string {
   const { demo, flow } = english.landing;
   const steps = [
     {
       copy: flow.button,
-      window: demoWindow(
-        'lock',
-        demo.siteAddress,
+      window: demoBrowser(
         `<div class="demo-body">
                   <p class="demo-title">${escapeHtml(demo.siteHeading)}</p>
                   <p class="demo-muted">${escapeHtml(demo.siteText)}</p>
@@ -63,24 +65,23 @@ function renderHandoff(demoPlayer: DemoPlayer): string {
     {
       copy: flow.join,
       window: demoWindow(
-        'gamepad',
-        demo.gameTitle,
-        `<div class="demo-join">
+        `<div class="demo-game">
+                <div class="demo-join">
+                  <span class="demo-game-title">${escapeHtml(demo.gameTitle)}</span>
                   <span class="demo-muted">${escapeHtml(demo.addressLabel)}</span>
                   <span class="demo-field"><span class="demo-typed">${escapeHtml(DEMO_SERVER_ADDRESS)}</span></span>
-                  <span class="button button-secondary">${escapeHtml(demo.joinButton)}</span>
+                  <span class="demo-game-button">${escapeHtml(demo.joinButton)}</span>
                 </div>
                 <div class="demo-body demo-kick">
                   <p class="demo-muted">${escapeHtml(demo.kickTitle)}</p>
                   ${renderKickMessage()}
-                </div>`,
+                </div>
+              </div>`,
       ),
     },
     {
       copy: flow.result,
-      window: demoWindow(
-        'lock',
-        demo.siteAddress,
+      window: demoBrowser(
         `<div class="demo-body demo-result">
                   <img class="demo-player" src="${escapeHtml(avatarUrl(demoPlayer.uuid, 'bust'))}" alt="" width="96" height="96" decoding="async">
                   <p class="demo-title">${escapeHtml(demoPlayer.name)}</p>
@@ -90,7 +91,11 @@ function renderHandoff(demoPlayer: DemoPlayer): string {
     },
   ];
 
-  return `<ol class="handoff">
+  return `<section class="container landing-section" aria-labelledby="flow-heading">
+      <div class="section-head">
+        <h2 id="flow-heading">${escapeHtml(flow.heading)}</h2>
+      </div>
+      <ol class="handoff">
           ${steps
             .map(
               (step, index): string => `<li class="handoff-step">
@@ -102,7 +107,8 @@ function renderHandoff(demoPlayer: DemoPlayer): string {
             </li>`,
             )
             .join('\n          ')}
-        </ol>`;
+        </ol>
+    </section>`;
 }
 
 function renderProof(demoPlayer: DemoPlayer): string {
@@ -118,7 +124,8 @@ function renderProof(demoPlayer: DemoPlayer): string {
           </div>
         </div>`;
 
-  return `<section class="landing-section" aria-labelledby="proof-heading">
+  return `<section class="container landing-section" aria-labelledby="proof-heading">
+      <div class="landing-split">
       <div class="section-head">
         <h2 id="proof-heading">${escapeHtml(strings.heading)}</h2>
       </div>
@@ -133,6 +140,7 @@ function renderProof(demoPlayer: DemoPlayer): string {
           playerFace(demoPlayer),
           `<span class="player-verified">${renderIcon('check')}${escapeHtml(strings.verified.status)}</span>`,
         )}
+      </div>
       </div>
       <ul class="column-list">
         ${strings.useCases
@@ -150,7 +158,7 @@ function renderProof(demoPlayer: DemoPlayer): string {
 function renderClaims(demoPlayer: DemoPlayer): string {
   const strings = english.landing.claims;
   // The address in the "picture" claim answers with exactly this image.
-  const picture = `<img class="payload-picture" src="/avatar/${encodeURIComponent(demoPlayer.uuid)}" alt="" width="64" height="64" loading="lazy" decoding="async">`;
+  const picture = `<dd class="payload-picture"><img src="/avatar/${encodeURIComponent(demoPlayer.uuid)}" alt="" width="64" height="64" loading="lazy" decoding="async"></dd>`;
   const rows = [
     { code: highlightCode(`"sub": "${demoPlayer.uuid}",`), detail: strings.sub, media: '' },
     {
@@ -169,7 +177,7 @@ function renderClaims(demoPlayer: DemoPlayer): string {
     },
   ];
 
-  return `<section class="landing-section" aria-labelledby="claims-heading">
+  return `<section class="container landing-section landing-split" aria-labelledby="claims-heading">
       <div class="section-head">
         <h2 id="claims-heading">${escapeHtml(strings.heading)}</h2>
         <p>${escapeHtml(strings.text)}</p>
@@ -181,7 +189,7 @@ function renderClaims(demoPlayer: DemoPlayer): string {
             .map(
               (row): string => `<div class="payload-row">
             <dt><code>${row.code}</code></dt>
-            <dd>${escapeHtml(row.detail)}${row.media}</dd>
+            <dd>${escapeHtml(row.detail)}</dd>${row.media}
           </div>`,
             )
             .join('\n          ')}
@@ -202,12 +210,24 @@ function renderAvatars(demoPlayer: DemoPlayer): string {
     { label: strings.wings, name: 'wings' },
   ] as const;
 
-  return `<section class="landing-section" aria-labelledby="avatars-heading">
-      <div class="section-head">
-        <h2 id="avatars-heading">${escapeHtml(strings.heading)}</h2>
-        <p>${escapeHtml(strings.text)}</p>
-      </div>
+  return `<section class="container landing-section" aria-labelledby="avatars-heading">
       <div class="card card-flush bench">
+        <div class="bench-intro">
+          <div class="section-head">
+            <h2 id="avatars-heading">${escapeHtml(strings.heading)}</h2>
+            <p>${escapeHtml(strings.text)}</p>
+          </div>
+          <form class="bench-form" data-avatar-lookup>
+            <label class="field-label" for="avatar-lookup-input">${escapeHtml(strings.lookupLabel)}</label>
+            <div class="bench-url">
+              <div class="bench-field">
+                <span class="bench-path" aria-hidden="true">/api/avatars/</span><input id="avatar-lookup-input" name="player" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="${escapeHtml(demoPlayer.name)}">
+              </div>
+              <button class="button button-secondary" type="submit">${escapeHtml(strings.lookupAction)}</button>
+            </div>
+            <p class="bench-caption" aria-live="polite" data-avatar-caption data-caption-template="${escapeHtml(strings.showcaseCaption)}" data-empty-message="${escapeHtml(strings.lookupEmpty)}">${escapeHtml(formatShowcaseCaption(strings.showcaseCaption, demoPlayer))}</p>
+          </form>
+        </div>
         <ul class="bench-stage">
           ${views
             .map(
@@ -218,28 +238,13 @@ function renderAvatars(demoPlayer: DemoPlayer): string {
             )
             .join('\n          ')}
         </ul>
-        <form class="bench-form" data-avatar-lookup>
-          <label class="field-label" for="avatar-lookup-input">${escapeHtml(strings.lookupLabel)}</label>
-          <div class="bench-url">
-            <div class="bench-field">
-              <span class="bench-path" aria-hidden="true">/api/avatars/</span><input id="avatar-lookup-input" name="player" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="${escapeHtml(demoPlayer.name)}">
-            </div>
-            <button class="button button-secondary" type="submit">${escapeHtml(strings.lookupAction)}</button>
-          </div>
-          <p class="bench-caption" aria-live="polite" data-avatar-caption data-caption-template="${escapeHtml(strings.showcaseCaption)}" data-empty-message="${escapeHtml(strings.lookupEmpty)}">${escapeHtml(formatShowcaseCaption(strings.showcaseCaption, demoPlayer))}</p>
-        </form>
       </div>
     </section>`;
 }
 
 function renderSecurity(): string {
   const strings = english.landing.security;
-  const column = (
-    items: readonly string[],
-    icon: IconName,
-    heading: string,
-    modifier = '',
-  ): string => `<div${modifier}>
+  const column = (items: readonly string[], icon: IconName, heading: string): string => `<div>
         <h3>${escapeHtml(heading)}</h3>
         <ul class="ledger-list">
           ${items
@@ -251,7 +256,7 @@ function renderSecurity(): string {
         </ul>
       </div>`;
 
-  return `<section class="landing-section landing-split" aria-labelledby="security-heading">
+  return `<section class="container landing-section landing-split" aria-labelledby="security-heading">
       <div class="section-head">
         <h2 id="security-heading">${escapeHtml(strings.heading)}</h2>
         <p>${escapeHtml(strings.text)}</p>
@@ -259,7 +264,7 @@ function renderSecurity(): string {
       </div>
       <div class="ledger">
         ${column(strings.stored.items, 'check', strings.stored.heading)}
-        ${column(strings.neverStored.items, 'close', strings.neverStored.heading, ' class="ledger-never"')}
+        ${column(strings.neverStored.items, 'close', strings.neverStored.heading)}
       </div>
     </section>`;
 }
@@ -268,13 +273,13 @@ function renderGetStarted(): string {
   const strings = english.landing.getStarted;
   const promptStrings = english.landing.aiPrompt;
 
-  return `<section class="landing-section" aria-labelledby="get-started-heading">
+  return `<section class="container landing-section" aria-labelledby="get-started-heading">
       <div class="card start-band">
         <div class="section-head">
           <h2 id="get-started-heading">${escapeHtml(strings.heading)}</h2>
           <p>${escapeHtml(strings.intro)}</p>
         </div>
-        <ol class="column-list start-steps">
+        <ol class="start-steps">
           ${strings.steps
             .map(
               (step): string => `<li>
@@ -315,18 +320,18 @@ export function renderLandingPage(input: LandingPageInput): string {
 
   return renderPageDocument({
     content: `      <section class="landing-hero" aria-labelledby="hero-heading">
-        <div class="landing-hero-head">
+        <div class="container landing-hero-copy">
           <h1 id="hero-heading">${escapeHtml(strings.hero.heading)}</h1>
           <p class="landing-lead">${escapeHtml(strings.hero.lead)}</p>
           <div class="button-row landing-actions">
             <a class="button" href="/developers">${renderIcon('briefcase', 'button-icon')}${escapeHtml(strings.hero.consoleAction)}</a>
             ${secondaryAction}
           </div>
+          <p class="landing-requirement">${escapeHtml(strings.hero.requirement)}</p>
         </div>
-        <h2 class="visually-hidden" id="flow-heading">${escapeHtml(strings.flow.heading)}</h2>
-        ${renderHandoff(demoPlayer)}
-        <p class="landing-requirement">${escapeHtml(strings.hero.requirement)}</p>
+        <div class="landing-scene" aria-hidden="true"></div>
       </section>
+${renderFlow(demoPlayer)}
 ${renderProof(demoPlayer)}
 ${renderClaims(demoPlayer)}
 ${renderAvatars(demoPlayer)}
@@ -334,7 +339,7 @@ ${renderSecurity()}
 ${renderGetStarted()}`,
     description: strings.hero.lead,
     header: siteHeader('/'),
-    mainClass: 'container',
+    mainClass: 'landing',
     script: ['/assets/copy-button.js', '/assets/avatar-lookup.js'],
     ...(input.share === undefined ? {} : { share: input.share }),
     stylesheet: '/assets/landing.css',

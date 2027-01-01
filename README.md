@@ -143,9 +143,9 @@ compliance with the Minecraft EULA and
 
 ## 📄 License
 
-[MIT](LICENSE) © Daniel Šebesta. The web interface bundles CraftLogin Sans and CraftLogin Mono,
-which are modified versions of the Pixeloid typefaces (SIL OFL 1.1), and Pixelarticons; see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE) © Daniel Šebesta. The web interface bundles the Geist typefaces (SIL OFL 1.1),
+CraftLogin Sans and CraftLogin Mono, which are modified versions of the Pixeloid typefaces (SIL OFL
+1.1), and Pixelarticons (MIT); see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 

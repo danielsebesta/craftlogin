@@ -17,11 +17,11 @@ const fontAssets: readonly FontAsset[] = [
     contentType: 'font/woff2',
     file,
   })),
-  {
+  ...['OFL.txt', 'Geist-OFL.txt'].map((file): FontAsset => ({
     cacheControl: 'public, max-age=3600',
     contentType: 'text/plain; charset=utf-8',
-    file: 'OFL.txt',
-  },
+    file,
+  })),
 ];
 
 export function registerFontAssetRoutes(server: FastifyInstance): void {

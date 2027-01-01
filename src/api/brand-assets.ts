@@ -6,7 +6,7 @@ import { brandAssetRouteSchema } from './schemas.js';
 import { SHARE_CARD } from './ui/document.js';
 
 interface BrandAsset {
-  readonly contentType: 'image/png' | 'image/webp';
+  readonly contentType: 'image/jpeg' | 'image/png' | 'image/webp';
   readonly fileUrl: URL;
   readonly route: string;
 }
@@ -63,7 +63,7 @@ const brandAssets: readonly BrandAsset[] = [
     route: '/assets/craftlogin-title-master.webp',
   },
   {
-    contentType: 'image/png',
+    contentType: 'image/jpeg',
     fileUrl: new URL(`../../public/${SHARE_CARD.file}`, import.meta.url),
     route: `/assets/${SHARE_CARD.file}`,
   },

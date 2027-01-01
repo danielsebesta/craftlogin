@@ -23,7 +23,7 @@ import { registerAppIconRoutes } from './app-icon-routes.js';
 import type { AppRegistrar } from './app-registration.js';
 import { registerAppRoutes } from './app-routes.js';
 import { registerAvatarRoutes } from './avatar-routes.js';
-import { registerBackgroundAssetRoute } from './background-asset.js';
+import { registerBackgroundAssetRoutes } from './background-asset.js';
 import { registerCanonicalOriginRedirect } from './canonical-origin.js';
 import type { RegisteredOriginLookup } from './client-directory.js';
 import { CSP_REPORT_BODY_LIMIT, registerCspReportRoute } from './csp-report-route.js';
@@ -174,7 +174,7 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
   registerFontAssetRoutes(server);
   registerFaviconAssetRoutes(server);
   registerBrandAssetRoutes(server);
-  registerBackgroundAssetRoute(server);
+  registerBackgroundAssetRoutes(server);
   if (options.microsoftOAuth !== undefined) {
     registerMicrosoftIdentityAssociationRoute(server, options.microsoftOAuth.clientId);
   }

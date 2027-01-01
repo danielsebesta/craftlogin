@@ -6,11 +6,14 @@ import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { SHARE_CARD } from '../../src/api/ui/document.js';
+import { SCENE_PICTURES } from '../../src/api/ui/backdrop.js';
 import { FONT_FILES, fontFaceStyles, fontRoute } from '../../src/api/ui/fonts.js';
 import { uiTokenStyles } from '../../src/api/ui/tokens.js';
 
 const CODE_FAMILY = 'CraftLogin Mono';
 const TEXT_FAMILY = 'CraftLogin Sans';
+const WEB_FAMILIES = ['Geist', 'Geist Mono'];
+const gameFontFiles = [FONT_FILES.pixelCode, FONT_FILES.pixelText, FONT_FILES.pixelTextBold];
 // Nine cells per em, so a cell is exactly four pixels at this size.
 const CELL = 4;
 const FONT_SIZE = CELL * 9;
@@ -57,7 +60,7 @@ let addedFamilies: string[] = [];
 beforeAll((): void => {
   // The machine running the tests may have the original typefaces installed.
   const before = new Set(installedFamilies());
-  for (const file of Object.values(FONT_FILES)) {
+  for (const file of gameFontFiles) {
     GlobalFonts.registerFromPath(publicFile(`fonts/${file}`));
   }
   addedFamilies = installedFamilies().filter((family): boolean => !before.has(family));
@@ -69,8 +72,25 @@ describe('derived fonts', (): void => {
     for (const family of [CODE_FAMILY, TEXT_FAMILY]) {
       expect(fontFaceStyles).toContain(`font-family: "${family}"`);
     }
-    expect(uiTokenStyles).toContain(`--font-mono: "${CODE_FAMILY}"`);
-    expect(uiTokenStyles).toContain(`--font-sans: "${TEXT_FAMILY}"`);
+  });
+});
+
+describe('web fonts', (): void => {
+  it('set the text and the code of every page', (): void => {
+    for (const family of WEB_FAMILIES) {
+      expect(fontFaceStyles).toContain(`font-family: "${family}"`);
+    }
+    expect(uiTokenStyles).toContain('--font-mono: "Geist Mono"');
+    expect(uiTokenStyles).toContain('--font-sans: "Geist"');
+  });
+
+  it('keeps lookalike characters of client IDs and secrets apart', (): void => {
+    GlobalFonts.registerFromPath(publicFile(`fonts/${FONT_FILES.code}`), 'Geist Mono');
+    const font = `${FONT_SIZE.toString()}px "Geist Mono"`;
+    for (const pair of ['l1', 'lI', 'l|', '1I', '0O', 'I|']) {
+      const [first = '', second = ''] = pair;
+      expect(cellDifference(font, first, second), pair).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -207,6 +227,7 @@ describe('long-cached public files', (): void => {
   it('names every file after a hash of its content', async (): Promise<void> => {
     const files = [
       ...Object.values(FONT_FILES).map((file): string => `fonts/${file}`),
+      ...SCENE_PICTURES.map(({ file }): string => file),
       SHARE_CARD.file,
     ];
 
@@ -217,7 +238,7 @@ describe('long-cached public files', (): void => {
       expect(file).toContain(`-${digest.slice(0, 8)}.`);
     }
     for (const file of Object.values(FONT_FILES)) {
-      expect(fontFaceStyles).toContain(`url("${fontRoute(file)}")`);
+      expect(fontFaceStyles + fontFaceStyles).toContain(`url("${fontRoute(file)}")`);
     }
   });
 });

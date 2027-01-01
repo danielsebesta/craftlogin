@@ -8,6 +8,7 @@ import { copyableClientIdFact, nameFact, ownerFact, renderFacts } from './facts.
 import { renderField } from './fields.js';
 import { csrfField } from './markup.js';
 import { renderNotice, reviewLossOf, type ShownNotice } from './notices.js';
+import { renderPanel, renderPanelFoot, renderPanelNote, renderSetting } from './panel.js';
 import { applicationPath } from './paths.js';
 import { renderConsolePage, type ConsoleViewer } from './shell.js';
 
@@ -35,18 +36,19 @@ export function renderGeneralPage(input: GeneralPageInput): string {
   return renderConsolePage({
     content: `${renderTitleRow({ heading: general.heading, lead: general.lead })}
         ${renderNotice(input.notice)}
-        ${renderIconSection(input)}
-        <section class="console-section" aria-labelledby="facts-heading">
-          <h2 id="facts-heading">${escapeHtml(general.factsHeading)}</h2>
-          ${renderFacts(facts)}
-        </section>
-        <section class="console-section console-danger" aria-labelledby="delete-heading">
-          <h2 id="delete-heading">${escapeHtml(general.deleteHeading)}</h2>
-          <p>${escapeHtml(general.deleteLead)}</p>
-          <div class="button-row">
-            <a class="button button-danger" href="${applicationPath(app.id, 'delete')}">${escapeHtml(general.deleteHeading)}</a>
-          </div>
-        </section>`,
+        ${renderPanel({
+          content: renderFacts(facts),
+          heading: general.factsHeading,
+          headingId: 'facts-heading',
+        })}
+        ${renderIconPanel(input)}
+        ${renderSetting({
+          control: `<a class="button button-danger" href="${applicationPath(app.id, 'delete')}">${escapeHtml(general.deleteHeading)}</a>`,
+          danger: true,
+          heading: general.deleteHeading,
+          headingId: 'delete-heading',
+          lead: general.deleteLead,
+        })}`,
     copyButtons: true,
     location: { app, section: 'general' },
     title: general.heading,
@@ -54,31 +56,24 @@ export function renderGeneralPage(input: GeneralPageInput): string {
   });
 }
 
-function renderIconSection(input: GeneralPageInput): string {
+function renderIconPanel(input: GeneralPageInput): string {
   const { app, viewer } = input;
   const strings = english.developer.general;
   const lost = reviewLossOf(app);
-  const warning =
-    lost === undefined
-      ? ''
-      : `
-              <p class="console-warning">${escapeHtml(english.developer.app.reviewWarning[lost])}</p>`;
   const hasIcon = app.iconHash !== undefined;
   // The button belongs to the second form, so it can stand beside the upload button.
   const removeButton = hasIcon
     ? `
-                <button class="button button-quiet" type="submit" form="icon-remove">${escapeHtml(strings.iconRemoveAction)}</button>`
+              <button class="button button-quiet" type="submit" form="icon-remove">${escapeHtml(strings.iconRemoveAction)}</button>`
     : '';
   const removeForm = hasIcon
     ? `
           <form id="icon-remove" action="${applicationPath(app.id, 'icon/delete')}" method="post" hidden>${csrfField(viewer)}</form>`
     : '';
-  return `<section class="console-section" aria-labelledby="icon-heading">
-          <h2 id="icon-heading">${escapeHtml(strings.iconHeading)}</h2>
-          <div class="console-icon">
-            ${renderApplicationTile(app)}
-            <form class="console-form" action="${applicationPath(app.id, 'icon')}" method="post" enctype="multipart/form-data">
-              ${csrfField(viewer)}
+  const upload = `<form action="${applicationPath(app.id, 'icon')}" method="post" enctype="multipart/form-data">
+            ${csrfField(viewer)}
+            <div class="console-panel-body console-icon">
+              ${renderApplicationTile(app)}
               ${renderField({
                 ...(input.iconError === undefined ? {} : { error: input.iconError, focus: true }),
                 control: (attributes): string =>
@@ -86,11 +81,16 @@ function renderIconSection(input: GeneralPageInput): string {
                 hint: strings.iconHint,
                 id: 'app-icon',
                 label: strings.iconFileLabel,
-              })}${warning}
-              <div class="button-row">
-                <button class="button button-secondary" type="submit">${escapeHtml(strings.iconUploadAction)}</button>${removeButton}
-              </div>
-            </form>
-          </div>${removeForm}
-        </section>`;
+              })}
+            </div>
+            ${renderPanelFoot(
+              `<button class="button button-secondary" type="submit">${escapeHtml(strings.iconUploadAction)}</button>${removeButton}`,
+              lost === undefined ? '' : renderPanelNote(english.developer.app.reviewWarning[lost]),
+            )}
+          </form>${removeForm}`;
+  return renderPanel({
+    content: upload,
+    heading: strings.iconHeading,
+    headingId: 'icon-heading',
+  });
 }

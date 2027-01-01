@@ -173,7 +173,8 @@ describe('list of all applications', (): void => {
 
     expect(reads).toEqual([['listAll', { page: 2, text: 'Local & map' }]]);
     expect(body).toContain(`<a href="${application}"><bdi>Local map client</bdi></a>`);
-    expect(body).toContain('<span>OtherPlayer</span><span><code>cl_local-map</code></span>');
+    expect(body).toContain('<p class="row-list-meta">OtherPlayer</p>');
+    expect(body).toContain('<code class="row-list-meta">cl_local-map</code>');
     expect(body).toContain('Review pending');
     expect(body).toContain('value="Local &amp; map"');
     // The other pages keep the search.
@@ -220,9 +221,7 @@ describe('list of all applications', (): void => {
   it('marks an application without an owner', async (): Promise<void> => {
     const server = await buildServer({ apps: [ownerlessApp] });
     const { body } = await server.inject({ method: 'GET', url });
-    expect(body).toContain(
-      `<span>${strings.app.noOwner}</span><span><code>cl_local-map</code></span>`,
-    );
+    expect(body).toContain(`<p class="row-list-meta">${strings.app.noOwner}</p>`);
   });
 });
 

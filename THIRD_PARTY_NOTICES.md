@@ -24,12 +24,23 @@ NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FO
 OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+## Geist typefaces
+
+The files `public/fonts/geist-*.woff2` are unmodified subsets of Geist and Geist Mono as published
+by [Fontsource](https://fontsource.org), licensed under the SIL Open Font License 1.1. They are not
+covered by the MIT License of this repository. The full license is in
+[public/fonts/Geist-OFL.txt](public/fonts/Geist-OFL.txt), and a running instance serves it at
+`/assets/fonts/Geist-OFL.txt`.
+
+Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)
+
 ## Pixeloid typefaces
 
-`public/fonts/` contains fonts based on Pixeloid by [GGBotNet](https://ggbot.net/fonts/), licensed
-under the SIL Open Font License 1.1. They are not covered by the MIT License of this repository. The
-full license and copyright notice are in [public/fonts/OFL.txt](public/fonts/OFL.txt), and a running
-instance serves them at `/assets/fonts/OFL.txt`.
+`public/fonts/craftlogin-*.woff2` are fonts based on Pixeloid by
+[GGBotNet](https://ggbot.net/fonts/), licensed under the SIL Open Font License 1.1. They are not
+covered by the MIT License of this repository. The full license and copyright notice are in
+[public/fonts/OFL.txt](public/fonts/OFL.txt), and a running instance serves them at
+`/assets/fonts/OFL.txt`.
 
 Copyright © 2020-2025 GGBotNet (https://ggbot.net/fonts/), with Reserved Font Name "Pixeloid".
 

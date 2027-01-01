@@ -76,12 +76,20 @@ export function renderAccountPage(input: AccountPageInput): string {
           ${renderIdentity(input, input.signedInAtSeconds)}
         </div>
         <section class="account-section" aria-labelledby="account-connected-heading">
-          <h2 id="account-connected-heading">${escapeHtml(strings.connectedHeading)}</h2>
+          <div class="account-section-title">
+            <h2 id="account-connected-heading">${escapeHtml(strings.connectedHeading)}</h2>${
+              input.services.length === 0
+                ? ''
+                : `\n            <p>${escapeHtml(strings.connectedLead)}</p>`
+            }
+          </div>
           ${renderServiceList(input.services)}
         </section>
-        <section class="account-section" aria-labelledby="account-delete-heading">
-          <h2 id="account-delete-heading">${escapeHtml(strings.deleteHeading)}</h2>
-          <p>${escapeHtml(strings.deleteLead)}</p>
+        <section class="account-delete" aria-labelledby="account-delete-heading">
+          <div class="account-section-title">
+            <h2 id="account-delete-heading">${escapeHtml(strings.deleteHeading)}</h2>
+            <p>${escapeHtml(strings.deleteLead)}</p>
+          </div>
           <a class="button button-danger" href="/account/delete">${escapeHtml(strings.deleteAction)}</a>
         </section>
       </div>`,
@@ -216,10 +224,9 @@ function renderIdentity(identity: AccountIdentity, signedInAtSeconds?: number): 
 function renderServiceList(services: readonly ConnectedServiceView[]): string {
   const strings = english.account;
   if (services.length === 0) {
-    return `<p>${escapeHtml(strings.connectedEmpty)}</p>`;
+    return `<p class="card account-empty">${escapeHtml(strings.connectedEmpty)}</p>`;
   }
-  return `<p>${escapeHtml(strings.connectedLead)}</p>
-          <ul class="row-list account-services">
+  return `<ul class="card card-flush row-list account-services">
             ${services.map(renderService).join('\n            ')}
           </ul>`;
 }

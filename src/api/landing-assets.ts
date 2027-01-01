@@ -1,33 +1,65 @@
 import { uiBaseStyles } from './ui/base.js';
 import { uiControlStyles } from './ui/controls.js';
+import { islandStyles, pictureRoute, STARS_PICTURE } from './ui/backdrop.js';
+import { pixelFrame, pixelFrameTop } from './ui/pixel.js';
 
 const landingPageStyles = `
-.landing-hero {
-  display: grid;
-  gap: var(--s6);
-  padding-block: var(--s6) var(--s7);
+/* The stars lie under the header, above the background of the body. */
+body {
+  position: relative;
+  isolation: isolate;
 }
 
-.landing-hero-head {
+body::before {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: -1;
+  height: 52rem;
+  content: "";
+  background: url("${pictureRoute(STARS_PICTURE.file)}") 0 0 / 32rem 32rem;
+  image-rendering: pixelated;
+  mask-image: linear-gradient(to bottom, black 70%, transparent);
+  pointer-events: none;
+}
+
+.landing-hero {
+  position: relative;
+  overflow: hidden;
+}
+
+.landing-hero-copy {
   display: grid;
   gap: var(--s5);
-  justify-items: center;
-  text-align: center;
+  justify-items: start;
+  padding-block: var(--s6) var(--s5);
 }
 
+/* An island in the void, like the world that a player joins to sign in. */
+.landing-scene {
+  --voxel: min(1.9px, 0.44vw);
+  position: relative;
+  margin-inline: auto;
+}
+${islandStyles('.landing-scene')}
 .landing-hero h1 {
   font-size: var(--t-3xl);
-  line-height: 1.1;
+  line-height: 1.08;
+}
+
+.landing-hero .button-secondary {
+  --button-bg: var(--bg);
 }
 
 .landing-lead {
-  max-width: 42rem;
+  max-width: 34rem;
   color: var(--muted);
+  font-size: var(--t-lg);
 }
 
 .landing-requirement {
+  max-width: 34rem;
   color: var(--muted);
-  text-align: center;
+  font-size: var(--t-sm);
 }
 
 .landing-section {
@@ -38,32 +70,39 @@ const landingPageStyles = `
   display: grid;
   gap: var(--s3);
   justify-items: start;
-  max-width: 44rem;
+  max-width: 40rem;
   margin-bottom: var(--s5);
 }
 
 .section-head h2 {
-  font-size: var(--t-xl);
+  font-size: var(--t-2xl);
+  line-height: 1.15;
 }
 
 .section-head p {
   color: var(--muted);
 }
 
-/* Short texts side by side, without boxes or lines around them. */
+/* Short texts side by side. One line above each ties them to the section they belong to. */
 .column-list {
   display: grid;
-  gap: var(--s5);
+  gap: var(--s4);
   padding: 0;
   list-style: none;
 }
 
-.column-list p {
+.column-list li {
+  padding-top: var(--s3);
+  border-top: 2px solid var(--line);
+}
+
+.column-list p,
+.start-steps p {
   margin-top: var(--s1);
   color: var(--muted);
 }
 
-/* The hero windows and the first steps are both sequences, so they share a counter badge. */
+/* The windows and the first steps are both sequences, so they share a counter. */
 .handoff,
 .start-steps {
   counter-reset: step;
@@ -82,32 +121,17 @@ const landingPageStyles = `
   display: grid;
   flex: none;
   place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: var(--t-xs);
+  width: 1.75rem;
+  height: 1.75rem;
+  font-family: var(--font-pixel-mono);
+  font-size: var(--t-lg);
   line-height: 1;
-  border: 2px solid var(--line-strong);
+  background: var(--surface-raised);
+  clip-path: var(--pixel-clip);
   content: counter(step);
 }
 
 .handoff {
-  --notch: 4px;
-  --notched: polygon(
-    var(--notch) 0,
-    calc(100% - var(--notch)) 0,
-    calc(100% - var(--notch)) var(--notch),
-    100% var(--notch),
-    100% calc(100% - var(--notch)),
-    calc(100% - var(--notch)) calc(100% - var(--notch)),
-    calc(100% - var(--notch)) 100%,
-    var(--notch) 100%,
-    var(--notch) calc(100% - var(--notch)),
-    0 calc(100% - var(--notch)),
-    0 var(--notch),
-    var(--notch) var(--notch)
-  );
   display: grid;
   gap: var(--s6);
   padding: 0;
@@ -134,41 +158,60 @@ const landingPageStyles = `
   display: none;
 }
 
-/* Pixel-notched window frames echo the Minecraft GUI tooltip border: a 2px line-strong
-   shell around a clipped inner panel. The windows are pictures, so nothing in them reacts. */
+/* The windows are pictures, so nothing in them reacts. */
 .demo-window {
   height: 100%;
-  padding: 2px;
   pointer-events: none;
-  background: var(--line-strong);
-  clip-path: var(--notched);
 }
 
-.demo-window-inner {
+.demo-browser,
+.demo-game {
   display: flex;
   flex-direction: column;
   height: 100%;
-  background: var(--surface);
-  clip-path: var(--notched);
+  overflow: hidden;
+}
+
+.demo-browser {
+  position: relative;
+  background-color: var(--surface);
+  --edge: var(--line);
+  ${pixelFrame}
+}
+
+.demo-browser::after {
+  ${pixelFrameTop}
 }
 
 .demo-bar {
+  padding: var(--s2);
+  background: var(--surface-raised);
+  border-bottom: 2px solid var(--line);
+}
+
+.demo-address {
   display: flex;
   gap: var(--s2);
   align-items: center;
-  padding: var(--s2) var(--s3);
+  justify-content: center;
+  padding: var(--s1) var(--s3);
   color: var(--muted);
   font-size: var(--t-xs);
-  border-bottom: 2px solid var(--line-strong);
+  background: var(--bg);
+}
+
+.demo-address .ui-icon {
+  width: 0.875rem;
+  height: 0.875rem;
 }
 
 .demo-body {
   display: grid;
   flex: 1;
-  gap: var(--s2);
+  gap: var(--s1);
   align-content: center;
   justify-items: center;
-  padding: var(--s4) var(--s3);
+  padding: var(--s6) var(--s3);
   text-align: center;
 }
 
@@ -180,31 +223,38 @@ const landingPageStyles = `
 }
 
 .demo-body .button {
-  margin-top: var(--s3);
+  margin-top: var(--s4);
+  padding-inline: var(--s3);
 }
 
 .demo-title {
-  font-size: var(--t-lg);
-  font-weight: 700;
+  font-size: var(--t-xl);
+  font-weight: var(--weight-strong);
+  font-family: var(--font-pixel);
 }
 
 .demo-muted {
   color: var(--muted);
 }
 
+/* The one picture of the game, with its square corners and a bevelled button. The fonts
+   draw nine cells per em, so 1.125rem keeps their pixels whole. */
+.demo-game {
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
+  background: var(--surface-raised);
+  border: 2px solid var(--line-strong);
+}
+
 .demo-join {
   display: grid;
-  gap: var(--s2);
-  padding: var(--s3) var(--s4) var(--s4);
+  gap: var(--s2) var(--s3);
+  padding: var(--s4);
 }
 
-.demo-join .demo-muted {
-  font-size: var(--t-xs);
-}
-
-/* Shown only where the whole address fits beside it. */
-.demo-join .button {
-  display: none;
+.demo-game-title {
+  margin-bottom: var(--s2);
+  text-align: center;
 }
 
 .demo-field {
@@ -214,10 +264,9 @@ const landingPageStyles = `
   min-height: var(--control-height);
   padding-inline: var(--s3);
   overflow: hidden;
-  font-family: var(--font-mono);
-  font-size: var(--t-sm);
+  font-family: var(--font-pixel-mono);
   background: var(--bg);
-  border: 2px solid var(--line-strong);
+  border: 2px solid var(--muted);
 }
 
 .demo-typed {
@@ -226,8 +275,22 @@ const landingPageStyles = `
   white-space: nowrap;
 }
 
+.demo-game-button {
+  display: grid;
+  place-items: center;
+  min-height: 2.5rem;
+  margin-top: var(--s1);
+  padding-inline: var(--s4);
+  background: var(--line);
+  border: 2px solid;
+  border-color: var(--line-strong) var(--bg) var(--bg) var(--line-strong);
+  outline: 2px solid var(--bg);
+  outline-offset: -4px;
+}
+
 .demo-kick {
-  gap: var(--s3);
+  gap: var(--s2);
+  padding-block: var(--s4);
   background: var(--bg);
   border-top: 2px solid var(--line-strong);
 }
@@ -245,6 +308,7 @@ const landingPageStyles = `
 .demo-player {
   width: 6rem;
   height: 6rem;
+  margin-bottom: var(--s3);
   image-rendering: pixelated;
 }
 
@@ -253,12 +317,20 @@ const landingPageStyles = `
   gap: var(--s1);
   align-items: center;
   color: var(--accent);
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
 }
 
 @media (max-width: 39.99rem) {
-  /* The first window only repeats its own text, and the join has to be on the first screen. */
+  /* The first window only repeats its own text. */
   .handoff-step:first-child .handoff-visual {
     display: none;
+  }
+
+  /* The whole address has to fit on the smallest phones. */
+  .demo-field {
+    padding-inline: var(--s2);
+    font-size: var(--t-sm);
   }
 
   .demo-result {
@@ -270,6 +342,7 @@ const landingPageStyles = `
 
   .demo-player {
     grid-row: span 2;
+    margin-bottom: 0;
   }
 
   .demo-result .demo-title {
@@ -286,19 +359,19 @@ const landingPageStyles = `
     font-size: var(--t-4xl);
   }
 
-  .landing-lead {
-    font-size: var(--t-lg);
+  .section-head h2 {
+    font-size: var(--t-3xl);
   }
 
-  .section-head h2 {
-    font-size: var(--t-2xl);
+  .section-head p {
+    font-size: var(--t-lg);
   }
 }
 
 @media (min-width: 40rem) and (max-width: 63.99rem) {
   .handoff-step {
     grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
-    column-gap: var(--s5);
+    column-gap: var(--s6);
     align-items: center;
   }
 }
@@ -311,31 +384,49 @@ const landingPageStyles = `
 }
 
 @media (min-width: 64rem) {
-  .landing-hero {
-    gap: var(--s7);
-    padding-block: var(--s7);
+  /* The scene starts at the middle of the page, so it never lies under the text. */
+  .landing-scene {
+    --voxel: 2.3px;
+    position: absolute;
+    top: 1rem;
+    left: 52%;
+    margin: 0;
+  }
+
+  .landing-hero-copy {
+    align-content: center;
+    min-height: 36rem;
+    padding-block: var(--s6) var(--s8);
   }
 
   .landing-hero h1 {
-    font-size: var(--t-5xl);
+    max-width: 36rem;
   }
 
   .landing-section {
     padding-block: var(--s7);
   }
 
+  .section-head {
+    margin-bottom: var(--s6);
+  }
+
   .landing-split {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
     gap: var(--s7);
     align-items: start;
+  }
+
+  .landing-split > .section-head {
+    margin-bottom: 0;
   }
 
   /* Subgrid rows keep all three windows the same height and their captions aligned; each
      step spans the shared window and caption rows. */
   .handoff {
     --handoff-gap: var(--s6);
-    grid-template-columns: minmax(0, 5fr) minmax(0, 8fr) minmax(0, 5fr);
+    grid-template-columns: minmax(0, 6fr) minmax(0, 8fr) minmax(0, 6fr);
     column-gap: var(--handoff-gap);
     row-gap: var(--s4);
   }
@@ -364,20 +455,26 @@ const landingPageStyles = `
 }
 
 @media (min-width: 72rem) {
+  .landing-hero h1 {
+    max-width: 42rem;
+    font-size: var(--t-5xl);
+  }
+
+
   .handoff {
     --handoff-gap: var(--s7);
   }
+}
 
-  .demo-join {
-    grid-template-columns: minmax(0, 1fr) auto;
+@media (min-width: 84rem) {
+  .landing-scene {
+    --voxel: 3.25px;
+    top: 0.25rem;
+    left: calc(50% - 1.5rem);
   }
 
-  .demo-join .demo-muted {
-    grid-column: 1 / -1;
-  }
-
-  .demo-join .button {
-    display: inline-flex;
+  .landing-hero-copy {
+    min-height: 46rem;
   }
 }
 
@@ -417,46 +514,47 @@ const landingPageStyles = `
   }
 }
 
-/* Forced colors drops the clip-path art and the painted squares, so both get real colors. */
+/* Forced colors drops the painted squares and lets the text stand on the plain page. */
 @media (forced-colors: active) {
-  .demo-window {
-    padding: 0;
-    clip-path: none;
-  }
-
-  .demo-window-inner {
-    border: 2px solid CanvasText;
-    clip-path: none;
-  }
-
   .kick-code {
     background-image: linear-gradient(to right, CanvasText 0.75em, transparent 0.75em);
     forced-color-adjust: none;
+  }
+
+  .landing-scene,
+  body::before {
+    display: none;
   }
 }
 
 /* The same words twice: only the second author is known. */
 .proof {
   display: grid;
-  gap: var(--s5);
+  gap: var(--s4);
 }
 
 .proof-side {
   display: grid;
-  gap: var(--s4);
-  align-content: start;
+  gap: var(--s3);
+}
+
+.proof-side + .proof-side {
+  padding-top: var(--s4);
+  border-top: 2px solid var(--line);
 }
 
 .proof-side h3 {
+  font-family: var(--font-sans);
   color: var(--muted);
-  font-weight: 400;
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
 }
 
 .proof-comment {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--s4);
-  align-items: start;
+  align-items: center;
 }
 
 .player-face,
@@ -486,79 +584,72 @@ const landingPageStyles = `
   color: var(--muted);
 }
 
-.proof + .column-list {
+.landing-split + .column-list {
   margin-top: var(--s6);
 }
 
-@media (min-width: 48rem) {
-  .proof {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0;
-    padding: 0;
-  }
-
-  .proof-side {
-    padding: var(--s5);
-  }
-
-  .proof-side + .proof-side {
-    border-left: 1px solid var(--line);
-  }
-}
-
 /* The claims read as the JSON an application gets, with a plain sentence under every line. */
-.payload,
-.payload code {
-  font-family: var(--font-mono);
-  font-size: var(--t-sm);
+.payload {
+  display: grid;
+  gap: var(--s3);
+  background-color: var(--bg);
 }
 
 .payload dl {
   display: grid;
   gap: var(--s4);
-  padding-block: var(--s2);
+  padding-left: var(--s5);
 }
 
-.payload-brace {
-  color: var(--muted);
+.payload-brace,
+.payload code {
+  font-family: var(--font-mono);
+  font-size: var(--t-sm);
 }
 
+.payload-brace,
 .payload .tok-key {
   color: var(--muted);
 }
 
 .payload-row {
   display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--s4);
+  align-items: center;
 }
 
 .payload-row dd {
-  display: flex;
-  gap: var(--s4);
-  align-items: center;
+  grid-column: 1;
   color: var(--muted);
-  font-family: var(--font-sans);
-  font-size: var(--t-base);
+  font-size: var(--t-sm);
 }
 
-.payload-picture {
-  flex: none;
-  width: 4rem;
-  height: 4rem;
+.payload-row .payload-picture {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+
+.payload-picture img {
+  width: 3rem;
+  height: 3rem;
   image-rendering: pixelated;
 }
 
-@media (min-width: 40rem) {
-  .payload dl {
-    padding-left: 2ch;
-  }
+/* The lookup on one side and its result on the other. */
+.bench {
+  display: grid;
 }
 
-@media (min-width: 72rem) {
-  .payload-row {
-    grid-template-columns: 46.5rem minmax(0, 1fr);
-    gap: var(--s5);
-    align-items: center;
-  }
+.bench-intro {
+  display: grid;
+  gap: var(--s5);
+  align-content: space-between;
+  padding: var(--panel-padding);
+}
+
+.bench-intro .section-head {
+  margin-bottom: 0;
 }
 
 /* Display heights stay on exact skin-texel multiples so the pixelated scaling never blurs a
@@ -566,8 +657,11 @@ const landingPageStyles = `
 .bench-stage {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--s4) 0;
-  padding: var(--s5) var(--panel-padding);
+  gap: var(--s4) var(--s2);
+  align-content: center;
+  padding: var(--panel-padding);
+  background: var(--bg);
+  border-top: 2px solid var(--line);
   list-style: none;
 }
 
@@ -620,10 +714,6 @@ const landingPageStyles = `
 }
 
 @media (min-width: 40rem) {
-  .bench-stage {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-
   .bench-view img[data-avatar-view="face"] {
     width: 5rem;
     height: 5rem;
@@ -644,13 +734,26 @@ const landingPageStyles = `
   }
 }
 
+@media (min-width: 64rem) {
+  .bench {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .bench-intro {
+    padding: var(--s6);
+  }
+
+  .bench-stage {
+    border-top: 0;
+    border-left: 2px solid var(--line);
+  }
+}
+
 /* The lookup reads like the real endpoint: the path prefix is fixed chrome around a
    borderless input, and the whole box takes the focus ring. */
 .bench-form {
   display: grid;
   gap: var(--s2);
-  padding: var(--s4) var(--panel-padding);
-  border-top: 1px solid var(--line);
 }
 
 .bench-url {
@@ -663,18 +766,21 @@ const landingPageStyles = `
   display: flex;
   flex: 1 1 14rem;
   align-items: stretch;
+  min-width: 0;
   padding-left: 0.75rem;
   font-family: var(--font-mono);
   font-size: var(--t-sm);
-  background: var(--bg);
-  border: 2px solid var(--line-strong);
+  background-color: var(--bg);
+  --edge: var(--line-strong);
+  ${pixelFrame}
 }
 
 .bench-field:hover {
-  border-color: var(--accent);
+  --edge: var(--accent);
 }
 
 .bench-field:has(:focus-visible) {
+  clip-path: none;
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -689,7 +795,7 @@ const landingPageStyles = `
 .bench-field input {
   flex: 1;
   min-width: 0;
-  min-height: calc(var(--control-height) - 4px);
+  min-height: calc(var(--control-height) - 2px);
   padding: 0.5rem 0.75rem 0.5rem 0.25rem;
   font-family: var(--font-mono);
   background: transparent;
@@ -708,12 +814,10 @@ const landingPageStyles = `
 /* The ledger is the honest list: what CraftLogin stores vs never stores. */
 .ledger {
   display: grid;
-  gap: var(--s5);
+  gap: var(--s6);
 }
 
 .ledger-list {
-  display: grid;
-  gap: var(--s2);
   padding: 0;
   margin-top: var(--s3);
   list-style: none;
@@ -723,14 +827,12 @@ const landingPageStyles = `
   display: flex;
   gap: var(--s3);
   align-items: center;
+  padding-block: var(--s2);
+  border-top: 2px solid var(--line);
 }
 
 .ledger-icon {
-  color: var(--accent);
-}
-
-.ledger-never .ledger-icon {
-  color: var(--danger);
+  color: var(--muted);
 }
 
 @media (min-width: 40rem) {
@@ -739,15 +841,32 @@ const landingPageStyles = `
   }
 }
 
-.start-steps + .landing-actions {
-  margin-block: var(--s5);
+.start-band {
+  display: grid;
+  gap: var(--s5);
+}
+
+.start-band .section-head {
+  margin-bottom: 0;
+}
+
+.start-steps {
+  display: grid;
+  gap: var(--s4);
+  padding: 0;
+  list-style: none;
+}
+
+/* The text lines up with the title, behind the number. */
+.start-steps p {
+  padding-left: calc(1.75rem + var(--s3));
 }
 
 .agent {
   display: grid;
-  gap: var(--s4);
+  gap: var(--s2);
   padding-top: var(--s5);
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
 }
 
 .agent-head {
@@ -780,9 +899,26 @@ const landingPageStyles = `
   background: var(--bg);
 }
 
+/* The steps run beside the heading and its buttons. */
 @media (min-width: 64rem) {
   .start-band {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    gap: var(--s5) var(--s7);
     padding: var(--s6);
+  }
+
+  .start-steps {
+    grid-row: span 2;
+    grid-column: 2;
+  }
+
+  .start-band > .landing-actions {
+    align-self: start;
+  }
+
+  .agent {
+    grid-column: 1 / -1;
   }
 }
 
@@ -790,7 +926,7 @@ const landingPageStyles = `
 @media (max-width: 39.99rem) {
   .landing-actions {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
     justify-self: stretch;
   }
 

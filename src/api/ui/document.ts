@@ -3,11 +3,11 @@ import { escapeHtml } from '../html.js';
 import { FONT_FILES, fontRoute } from './fonts.js';
 import { renderIcon, type IconName } from './icons.js';
 
-export const THEME_COLOR = '#0b0e0b';
+export const THEME_COLOR = '#090c0e';
 
 // The file name carries a hash of the picture, so a redrawn card is fetched again everywhere.
 export const SHARE_CARD = {
-  file: 'share-card-09d310b2.png',
+  file: 'share-card-dea98022.jpg',
   height: 630,
   width: 1200,
 } as const;
@@ -46,8 +46,8 @@ export interface PageDocument {
   readonly headExtra?: string;
   readonly header: DocumentHeader;
   /**
-   * `narrow` is the centred sign-in column and `wide` a reading or working page without
-   * the tile backdrop. The landing page sets neither.
+   * `narrow` is the centred sign-in column in front of the portal and `wide` a reading or
+   * working page. The landing page sets neither, because it draws the portal itself.
    */
   readonly layout?: 'narrow' | 'wide';
   readonly mainAttributes?: string;
@@ -64,9 +64,9 @@ export interface PageDocument {
 const brandWordmark =
   '<picture class="brand-wordmark"><source srcset="/assets/brand-wordmark.webp 210w, /assets/brand-wordmark-2x.webp 420w, /assets/craftlogin-title.webp 640w, /assets/craftlogin-title-2x.webp 1280w, /assets/craftlogin-title-master.webp 2048w" sizes="min(85vw, 240px)" type="image/webp"><source srcset="/assets/brand-wordmark.png 210w, /assets/brand-wordmark-2x.png 420w, /assets/craftlogin-title.png 640w, /assets/craftlogin-title-2x.png 1280w, /assets/craftlogin-title-master.png 2048w" sizes="min(85vw, 240px)" type="image/png"><img class="brand-wordmark-image" src="/assets/craftlogin-title.png" alt="CraftLogin" width="640" height="97" decoding="async"></picture>';
 
-// Both files are needed for the first paint; found through the stylesheet alone they arrive late
-// and the text visibly reflows.
-const fontPreloads = [FONT_FILES.sans, FONT_FILES.sansBold]
+// Needed for the first paint; found through the stylesheet alone it arrives late and the text
+// visibly reflows.
+const fontPreload = [FONT_FILES.text, FONT_FILES.pixelText, FONT_FILES.pixelTextBold]
   .map(
     (file): string =>
       `\n    <link rel="preload" href="${fontRoute(file)}" as="font" type="font/woff2" crossorigin>`,
@@ -83,7 +83,7 @@ function renderShareTags(page: PageDocument, share: PageShare): string {
     ...(page.description === undefined ? [] : [['og:description', page.description] as const]),
     ['og:url', url],
     ['og:image', image],
-    ['og:image:type', 'image/png'],
+    ['og:image:type', 'image/jpeg'],
     ['og:image:width', SHARE_CARD.width.toString()],
     ['og:image:height', SHARE_CARD.height.toString()],
     ['og:image:alt', english.share.imageAlt],
@@ -112,10 +112,11 @@ export function renderPageDocument(page: PageDocument): string {
       : (typeof page.script === 'string' ? [page.script] : page.script)
           .map((src): string => `\n    <script src="${escapeHtml(src)}" defer></script>`)
           .join('');
-  const bodyClass =
-    page.layout === 'wide'
-      ? ''
-      : ` class="${page.layout === 'narrow' ? 'page-narrow ' : ''}page-backdrop"`;
+  const scene =
+    page.layout === 'narrow'
+      ? '\n    <div class="page-scene" aria-hidden="true"><div class="page-island"></div></div>'
+      : '';
+  const bodyClass = page.layout === 'narrow' ? ' class="page-narrow page-backdrop"' : '';
   const shareTags = page.share === undefined ? '' : renderShareTags(page, page.share);
   const headExtra = page.headExtra === undefined ? '' : `\n    ${page.headExtra}`;
   const brandText =
@@ -174,7 +175,7 @@ ${main}
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="dark">
     <meta name="theme-color" content="${THEME_COLOR}">${description}
-    <title>${escapeHtml(page.title)}</title>${shareTags}${fontPreloads}
+    <title>${escapeHtml(page.title)}</title>${shareTags}${fontPreload}
     <link rel="icon" type="image/webp" href="/favicon-96x96.webp" sizes="96x96" />
     <link rel="icon" type="image/png" href="/favicon-96x96.png" sizes="96x96" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -185,7 +186,7 @@ ${main}
     <link rel="stylesheet" href="${escapeHtml(page.stylesheet)}">${script}${headExtra}
   </head>
   <body${bodyClass}>
-    <a class="skip-link" href="#main">${escapeHtml(english.common.skipToContent)}</a>
+    <a class="skip-link" href="#main">${escapeHtml(english.common.skipToContent)}</a>${scene}
     <header class="page-header">
       <div class="page-header-inner">
         ${brand}${navigation}

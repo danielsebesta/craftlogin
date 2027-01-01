@@ -349,10 +349,10 @@ affiliated with Mojang or Microsoft.
 
 Every page renderer and stylesheet is a pure string export with no environment dependencies, so an
 isolated fixture server can serve all page families plus the `public/` assets (fonts, brand images,
-`grid-fade.svg`) without `.env`, PostgreSQL, Redis, or real authentication. Browser checks can run
-through `@playwright/test` installed outside the repository driving an installed Edge or Chrome via
-`executablePath` (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`); keep fixture servers and such tooling out
-of the work tree.
+the pictures of the void) without `.env`, PostgreSQL, Redis, or real authentication. Browser checks
+can run through `@playwright/test` installed outside the repository driving an installed Edge or
+Chrome via `executablePath` (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`); keep fixture servers and such
+tooling out of the work tree.
 
 ## Audit hardening invariants (2026-10-07)
 
@@ -506,5 +506,15 @@ of the work tree.
   the avatar queues hold full pages (`ADMIN_PAGE_SIZE`), also when no face is cached.
 - Names and notes typed by developers are rendered inside `<bdi>`, so a reviewer sees them in the
   same order as a player does.
-- The fonts are modified versions of Pixeloid named CraftLogin Sans and CraftLogin Mono, because the
-  licence reserves the original name. Font and preview-card file names carry a content hash.
+- Headings, controls, navigation and labels are set in the pixel fonts CraftLogin Sans and
+  CraftLogin Mono, at 18px or more so that their cells stay whole. Longer text, small text and code
+  are set in Geist and Geist Mono. The pixel fonts are modified versions of Pixeloid with their own
+  names, because the licence reserves the original one. Font, picture and preview-card file names
+  carry a content hash.
+- Nothing is round. Frames use `pixelFrame` with `--edge` from `src/api/ui/pixel.ts`, and a rule
+  with a frame sets `background-color`, never the `background` shorthand. Motion runs in steps and
+  only when the visitor allows it.
+- The island is a world of voxels in `scripts/void-scene/`, where a voxel is one pixel of a skin.
+  The script lights it with traced rays and leaves a hole for the portal, which turns behind the
+  picture. `scripts/pixel-scene.ts` draws the stars and the hover mask. Change the code and run
+  `npm run assets:generate`, never the pictures. Do not use AI-generated illustrations.
