@@ -35,6 +35,7 @@ import {
   proxyHeaders,
   redirectUri,
   requiredLocation,
+  storedAccounts,
   verifier,
   VerifiedInteractionStore,
 } from './support/oauth-flow-harness.js';
@@ -123,7 +124,7 @@ describe('CraftLogin OIDC provider', (): void => {
 
     const verification = new VerifiedInteractionStore();
     const interactions = new OAuthInteractionService(
-      new ProviderInteractionGateway(provider),
+      new ProviderInteractionGateway(provider, storedAccounts),
       verification,
       { error: (): void => undefined },
       undefined,
@@ -134,8 +135,14 @@ describe('CraftLogin OIDC provider', (): void => {
       icons: { findIcon: unavailable },
       accessTokens,
       appManager: {
+        countOwned: unavailable,
+        countPendingReview: unavailable,
         decideVerification: unavailable,
+        find: unavailable,
         list: unavailable,
+        listAll: unavailable,
+        listPendingReview: unavailable,
+        listSummaries: unavailable,
         remove: unavailable,
         removeIcon: unavailable,
         resetSecret: unavailable,
@@ -158,7 +165,6 @@ describe('CraftLogin OIDC provider', (): void => {
       cookieKeys: ['a'.repeat(32), 'b'.repeat(32)],
       database: {
         oidcGrant: { updateMany: unavailable, findMany: unavailable },
-        user: { deleteMany: unavailable },
       },
       developerAuthentication: {
         authenticate: unavailable,
@@ -171,14 +177,20 @@ describe('CraftLogin OIDC provider', (): void => {
       developerSessions: {
         create: unavailable,
         list: (): Promise<never[]> => Promise.resolve([]),
+        revokeAll: (): Promise<void> => Promise.resolve(),
         revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
       },
       developers: {
+        block: unavailable,
+        deleteAccount: unavailable,
+        ensure: unavailable,
         find: unavailable,
         grant: unavailable,
         list: unavailable,
-        revoke: unavailable,
+        previewAccountDeletion: unavailable,
+        setRole: unavailable,
         setVerified: unavailable,
+        unblock: unavailable,
       },
       httpPort: port,
       interactions,
@@ -194,6 +206,7 @@ describe('CraftLogin OIDC provider', (): void => {
           Promise.resolve(
             uuid === accountId ? { username: 'VerifiedPlayer', uuid: accountId } : undefined,
           ),
+        findStoredUsernames: unavailable,
       },
     });
     await server.listen({ host: '127.0.0.1', port });
@@ -508,7 +521,7 @@ describe('CraftLogin OIDC provider', (): void => {
     provider.proxy = true;
     const verification = new VerifiedInteractionStore();
     const interactions = new OAuthInteractionService(
-      new ProviderInteractionGateway(provider),
+      new ProviderInteractionGateway(provider, storedAccounts),
       verification,
       { error: (): void => undefined },
       undefined,
@@ -518,8 +531,14 @@ describe('CraftLogin OIDC provider', (): void => {
       icons: { findIcon: unavailable },
       accessTokens: new ProviderAccessTokenAuthenticator(provider),
       appManager: {
+        countOwned: unavailable,
+        countPendingReview: unavailable,
         decideVerification: unavailable,
+        find: unavailable,
         list: unavailable,
+        listAll: unavailable,
+        listPendingReview: unavailable,
+        listSummaries: unavailable,
         remove: unavailable,
         removeIcon: unavailable,
         resetSecret: unavailable,
@@ -537,7 +556,6 @@ describe('CraftLogin OIDC provider', (): void => {
       cookieKeys: ['a'.repeat(32), 'b'.repeat(32)],
       database: {
         oidcGrant: { updateMany: unavailable, findMany: unavailable },
-        user: { deleteMany: unavailable },
       },
       developerAuthentication: {
         authenticate: unavailable,
@@ -550,14 +568,20 @@ describe('CraftLogin OIDC provider', (): void => {
       developerSessions: {
         create: unavailable,
         list: (): Promise<never[]> => Promise.resolve([]),
+        revokeAll: (): Promise<void> => Promise.resolve(),
         revokeByKeyId: (): Promise<boolean> => Promise.resolve(false),
       },
       developers: {
+        block: unavailable,
+        deleteAccount: unavailable,
+        ensure: unavailable,
         find: unavailable,
         grant: unavailable,
         list: unavailable,
-        revoke: unavailable,
+        previewAccountDeletion: unavailable,
+        setRole: unavailable,
         setVerified: unavailable,
+        unblock: unavailable,
       },
       httpPort: port,
       interactions,
@@ -573,6 +597,7 @@ describe('CraftLogin OIDC provider', (): void => {
           Promise.resolve(
             uuid === accountId ? { username: 'VerifiedPlayer', uuid: accountId } : undefined,
           ),
+        findStoredUsernames: unavailable,
       },
     });
     await server.listen({ host: '127.0.0.1', port });

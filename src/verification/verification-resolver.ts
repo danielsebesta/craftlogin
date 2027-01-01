@@ -1,4 +1,4 @@
-import type { MinecraftPlayerLookup } from '../mojang/client.js';
+import type { FreshMinecraftPlayerLookup } from '../mojang/client.js';
 import type { VerifiedUserRepository } from '../users/verified-user-repository.js';
 import { generateConfirmationCode } from './code.js';
 import type { RedisVerificationStore } from './redis-verification-store.js';
@@ -30,7 +30,7 @@ export class VerificationResolver {
       'claim' | 'claimInteraction' | 'complete' | 'release'
     >,
     private readonly users: VerifiedUserRepository,
-    private readonly profiles?: MinecraftPlayerLookup,
+    private readonly profiles?: FreshMinecraftPlayerLookup,
   ) {}
 
   public async resolve(
@@ -99,9 +99,9 @@ export class VerificationResolver {
     }
 
     if (this.profiles !== undefined) {
-      // Warm the profile cache during verification; the discarded result means
-      // a lookup failure can never fail verification.
-      await this.profiles.findProfileById(player.uuid).catch((): undefined => undefined);
+      // Refresh the profile cache, so an older cached name cannot replace the one just
+      // verified. The discarded result means a failure can never fail verification.
+      await this.profiles.findFreshProfileById(player.uuid).catch((): undefined => undefined);
     }
 
     return {

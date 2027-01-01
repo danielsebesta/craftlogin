@@ -86,4 +86,71 @@ describe('RedisOidcAdapter consumption', (): void => {
     await expect(codes.find(id)).resolves.toBeUndefined();
     await expect(codes.consume(id)).rejects.toThrow();
   });
+
+  it('stores one use of a DPoP proof even under concurrent replay', async (): Promise<void> => {
+    const proofs = new RedisOidcAdapter('ReplayDetection', redis, keyPrefix);
+    const id = randomUUID();
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 16 }, (): Promise<void> => proofs.upsert(id, { iss: 'client' }, 60)),
+    );
+
+    expect(results.filter((result): boolean => result.status === 'fulfilled')).toHaveLength(1);
+    await expect(proofs.find(id)).resolves.toMatchObject({ iss: 'client' });
+  });
+
+  it('refuses oversized records that anonymous requests create', async (): Promise<void> => {
+    const interactions = new RedisOidcAdapter('Interaction', redis, keyPrefix);
+    const id = randomUUID();
+
+    // Control characters grow sixfold in JSON, which a character limit would miss.
+    await expect(
+      interactions.upsert(id, { params: { login_hint: '\u0001'.repeat(2_048) } }, 60),
+    ).rejects.toThrow();
+    await expect(interactions.find(id)).resolves.toBeUndefined();
+  });
+
+  it('bounds a session only while it has no account', async (): Promise<void> => {
+    const sessions = new RedisOidcAdapter('Session', redis, keyPrefix);
+    const payload = { state: { state: 's'.repeat(13_000) }, uid: randomUUID() };
+    const id = randomUUID();
+
+    await expect(sessions.upsert(id, payload, 60)).rejects.toThrow();
+    await expect(sessions.find(id)).resolves.toBeUndefined();
+
+    // A signed-in session grows with the applications the player uses.
+    await sessions.upsert(id, { ...payload, accountId: randomUUID() }, 60);
+    await expect(sessions.find(id)).resolves.toMatchObject({ uid: payload.uid });
+  });
+
+  it('notes for minutes that a deletion ended a session, without naming anyone', async (): Promise<void> => {
+    const sessions = new RedisOidcAdapter('Session', redis, keyPrefix);
+    const id = randomUUID();
+    const key = `${keyPrefix}:index:session-deleted:${createHash('sha256').update(id).digest('hex')}`;
+    await expect(sessions.endedByAccountDeletion(id)).resolves.toBe(false);
+
+    await sessions.rememberDeletedAccount(id);
+
+    await expect(sessions.endedByAccountDeletion(id)).resolves.toBe(true);
+    await expect(sessions.endedByAccountDeletion(randomUUID())).resolves.toBe(false);
+    await expect(redis.get(key)).resolves.toBe('1');
+    const lifetime = await redis.ttl(key);
+    expect(lifetime).toBeGreaterThan(0);
+    expect(lifetime).toBeLessThanOrEqual(5 * 60);
+  });
+
+  it('drops expired tokens from a grant that stays in use', async (): Promise<void> => {
+    const tokens = new RedisOidcAdapter('AccessToken', redis, keyPrefix);
+    const grantId = `grant-${randomUUID()}`;
+    const indexKey = `${keyPrefix}:index:grant:${createHash('sha256').update(grantId).digest('hex')}`;
+    await redis.sadd(indexKey, 'expired-a', 'expired-b', 'expired-c');
+    await redis.expire(indexKey, 60);
+
+    const id = randomUUID();
+    await tokens.upsert(id, { grantId }, 60);
+
+    await expect(redis.scard(indexKey)).resolves.toBe(1);
+    await tokens.revokeByGrantId(grantId);
+    await expect(tokens.find(id)).resolves.toBeUndefined();
+  });
 });

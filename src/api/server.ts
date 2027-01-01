@@ -1,3 +1,5 @@
+import type { IncomingMessage } from 'node:http';
+
 import cors from '@fastify/cors';
 import cookie from '@fastify/cookie';
 import formBody from '@fastify/formbody';
@@ -21,16 +23,16 @@ import { registerAppIconRoutes } from './app-icon-routes.js';
 import type { AppRegistrar } from './app-registration.js';
 import { registerAppRoutes } from './app-routes.js';
 import { registerAvatarRoutes } from './avatar-routes.js';
-import { registerBackgroundAssetRoute } from './background-asset.js';
+import { registerBackgroundAssetRoutes } from './background-asset.js';
 import { registerCanonicalOriginRedirect } from './canonical-origin.js';
 import type { RegisteredOriginLookup } from './client-directory.js';
 import { CSP_REPORT_BODY_LIMIT, registerCspReportRoute } from './csp-report-route.js';
-import type { CurrentUserLookup } from './current-user.js';
+import type { CurrentUserLookup, StoredUsernameLookup } from './current-user.js';
 import type { DemoPlayer } from './demo-players.js';
 import type { DeveloperAuthentication } from './developer-authentication.js';
 import { registerDeveloperRoutes } from './developer-routes.js';
 import { registerDocsRoutes } from './docs-routes.js';
-import { registerErrorHandling } from './errors.js';
+import { registerErrorHandling, sendFrameworkError } from './errors.js';
 import { registerBrandAssetRoutes } from './brand-assets.js';
 import { registerFaviconAssetRoutes } from './favicon-assets.js';
 import { registerFontAssetRoutes } from './font-assets.js';
@@ -68,7 +70,10 @@ export interface ApiServerOptions {
   readonly fetchImplementation?: typeof fetch;
   readonly developerAuthentication: DeveloperAuthentication;
   readonly developers: DeveloperAccessRepository;
-  readonly developerSessions: Pick<DeveloperSessionService, 'create' | 'list' | 'revokeByKeyId'>;
+  readonly developerSessions: Pick<
+    DeveloperSessionService,
+    'create' | 'list' | 'revokeAll' | 'revokeByKeyId'
+  >;
   readonly httpPort: number;
   readonly icons: AppIconStore;
   readonly interactions: ApiInteractionService;
@@ -92,8 +97,17 @@ export interface ApiServerOptions {
   readonly redis: Pick<Redis, 'eval' | 'get'>;
   readonly readiness: ReadinessCheck;
   readonly trustProxy?: boolean | string[];
-  readonly users: CurrentUserLookup;
+  readonly users: CurrentUserLookup & StoredUsernameLookup;
 }
+
+// Fastify's default of 0 replaces Node's own limit, which would let an unfinished
+// body stay open forever.
+const REQUEST_RECEIVE_TIMEOUT_MS = 60_000;
+// Well above the largest valid form, so a redirect list that is too long is still parsed
+// and answered with the message of the form.
+const BODY_LIMIT_BYTES = 128 * 1_024;
+// Together with the body limit this keeps buffered bodies below the container memory.
+const MAX_CONNECTIONS = 4_096;
 
 export async function createApiServer(options: ApiServerOptions): Promise<FastifyInstance> {
   const server = createFastifyInstance(options);
@@ -136,7 +150,7 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
   // Multipart keeps the icon form working without JavaScript; truncation lets
   // the route answer with its own HTML notice rather than a generic JSON error.
   await server.register(multipart, {
-    limits: { fields: 4, fileSize: APP_ICON_MAX_BYTES, files: 1 },
+    limits: { fields: 4, fieldSize: 1_024, fileSize: APP_ICON_MAX_BYTES, files: 1, parts: 5 },
     throwFileSizeLimit: false,
   });
   // Helmet 8 has no Permissions-Policy plugin; the OIDC forwarder covers
@@ -160,7 +174,7 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
   registerFontAssetRoutes(server);
   registerFaviconAssetRoutes(server);
   registerBrandAssetRoutes(server);
-  registerBackgroundAssetRoute(server);
+  registerBackgroundAssetRoutes(server);
   if (options.microsoftOAuth !== undefined) {
     registerMicrosoftIdentityAssociationRoute(server, options.microsoftOAuth.clientId);
   }
@@ -168,11 +182,12 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
     registerAvatarRoutes(server, options.minecraft);
   }
   registerLandingRoutes(server, {
+    issuer: options.issuer,
     showDocumentation: true,
     ...(options.demoPlayer === undefined ? {} : { demoPlayer: options.demoPlayer }),
   });
-  registerLegalRoutes(server);
-  registerDocsRoutes(server);
+  registerLegalRoutes(server, { issuer: options.issuer });
+  registerDocsRoutes(server, { issuer: options.issuer });
   registerAgentGuidanceRoutes(server);
   registerHealthRoute(server, options.readiness);
   registerCspReportRoute(server);
@@ -189,6 +204,12 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
     cookieKeys: options.cookieKeys,
     database: options.database,
     developers: options.developers,
+    developerSessions: options.developerSessions,
+    ...(options.fetchImplementation === undefined
+      ? {}
+      : { fetchImplementation: options.fetchImplementation }),
+    httpPort: options.httpPort,
+    issuer: options.issuer,
     logger: server.log,
     redis: options.redis,
     users: options.users,
@@ -224,7 +245,6 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
     logger: server.log,
     ...(options.ownerUuid === undefined ? {} : { ownerUuid: options.ownerUuid }),
     sessions: options.developerSessions,
-    showDocumentation: true,
     users: options.users,
     ...(options.minecraft === undefined ? {} : { players: options.minecraft.players }),
   });
@@ -236,6 +256,10 @@ export async function createApiServer(options: ApiServerOptions): Promise<Fastif
 
 function createFastifyInstance(options: ApiServerOptions): FastifyInstance {
   const sharedOptions = {
+    bodyLimit: BODY_LIMIT_BYTES,
+    frameworkErrors: sendFrameworkError,
+    requestTimeout: REQUEST_RECEIVE_TIMEOUT_MS,
+    rewriteUrl: pinRequestTarget,
     ajv: {
       customOptions: {
         coerceTypes: false,
@@ -247,7 +271,31 @@ function createFastifyInstance(options: ApiServerOptions): FastifyInstance {
     trustProxy: options.trustProxy ?? false,
   };
 
-  return options.logger === undefined
-    ? Fastify({ ...sharedOptions, logger: false })
-    : Fastify({ ...sharedOptions, loggerInstance: options.logger });
+  const server =
+    options.logger === undefined
+      ? Fastify({ ...sharedOptions, logger: false })
+      : Fastify({ ...sharedOptions, loggerInstance: options.logger });
+  server.server.maxConnections = MAX_CONNECTIONS;
+  return server;
+}
+
+// Fastify keeps the unmodified target in originalUrl, where oidc-provider looks for a
+// mount path, so both have to change.
+function pinRequestTarget(request: IncomingMessage): string {
+  const originalUrl = toOriginForm(request);
+  Object.assign(request, { originalUrl });
+  return originalUrl;
+}
+
+/**
+ * HTTP/1.1 also allows a full URL as the request target. oidc-provider would build
+ * endpoint URLs and the expected DPoP htu from that host instead of the issuer.
+ */
+export function toOriginForm(request: Pick<IncomingMessage, 'url'>): string {
+  const target = request.url ?? '/';
+  if (target.startsWith('/')) {
+    return target;
+  }
+  const parsed = URL.parse(target);
+  return parsed === null ? '/' : `${parsed.pathname}${parsed.search}`;
 }

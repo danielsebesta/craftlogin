@@ -11,7 +11,7 @@ import type {
 import { english } from '../locales/en.js';
 import type { SkinImage, SkinStore } from '../mojang/skin-store.js';
 import { ApiError } from './errors.js';
-import { avatarRawRateLimit, avatarRenderRateLimit } from './rate-limit.js';
+import { avatarFaceRateLimit, avatarRawRateLimit, avatarRenderRateLimit } from './rate-limit.js';
 import {
   avatarPreflightRouteSchema,
   avatarRouteSchema,
@@ -165,7 +165,10 @@ function registerRenderedRoute(
   server.get<{ Params: AvatarParams; Querystring: AvatarQuery }>(
     `/api/avatars/:identifier/${view}`,
     {
-      config: { cors: PUBLIC_IMAGE_CORS, rateLimit: avatarRenderRateLimit },
+      config: {
+        cors: PUBLIC_IMAGE_CORS,
+        rateLimit: view === 'face' ? avatarFaceRateLimit : avatarRenderRateLimit,
+      },
       schema: renderedAvatarRouteSchema(operation),
     },
     async (request, reply): Promise<void> => {

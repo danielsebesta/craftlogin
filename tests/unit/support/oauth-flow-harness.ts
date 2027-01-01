@@ -8,6 +8,7 @@ import {
   type JWK,
 } from 'oidc-provider';
 
+import type { AccountUserStore } from '../../../src/oauth/account-lookup.js';
 import type { VerifiedClaimResult } from '../../../src/verification/redis-verification-store.js';
 import type { VerificationMethod } from '../../../src/verification/types.js';
 
@@ -15,6 +16,11 @@ export const accountId = '123e4567-e89b-42d3-a456-426614174000';
 export const redirectUri = 'https://client.example/callback';
 export const verifier = 'correct-horse-battery-staple-with-enough-pkce-entropy-123456789';
 export const challenge = createHash('sha256').update(verifier, 'utf8').digest('base64url');
+
+/** Every player who signs in has a stored account. */
+export const storedAccounts: AccountUserStore = {
+  findAccountUser: (uuid) => Promise.resolve({ username: 'VerifiedPlayer', uuid }),
+};
 
 export interface StoredAdapterState {
   readonly records: Map<string, AdapterPayload>;
@@ -82,11 +88,14 @@ export class VerifiedInteractionStore {
   public method: VerificationMethod = 'microsoft_oauth';
   public verified = false;
   public confirmCode: string | undefined;
+  public playerUuid = accountId;
   private claimed = false;
+  private finalized = false;
 
   public allocate(interactionId: string): Promise<string> {
     this.interactionId = interactionId;
     this.claimed = false;
+    this.finalized = false;
     this.verified = false;
     return Promise.resolve('ABCDEFGH');
   }
@@ -95,7 +104,10 @@ export class VerifiedInteractionStore {
     interactionId: string,
     confirmationCode?: string,
   ): Promise<VerifiedClaimResult> {
-    if (!this.verified || this.claimed || interactionId !== this.interactionId) {
+    if (interactionId === this.interactionId && (this.finalized || this.claimed)) {
+      return Promise.resolve({ status: this.finalized ? 'finalized' : 'finalizing' });
+    }
+    if (!this.verified || interactionId !== this.interactionId) {
       return Promise.resolve({ status: 'unavailable' });
     }
     if (this.confirmCode !== undefined && this.confirmCode !== confirmationCode) {
@@ -108,17 +120,21 @@ export class VerifiedInteractionStore {
         claimId: 'finalization-claim',
         interactionKey: 'interaction-key',
         method: this.method,
-        player: { uuid: accountId, username: 'VerifiedPlayer' },
+        player: { uuid: this.playerUuid, username: 'VerifiedPlayer' },
         resolvedAt: '2026-09-06T12:00:00.000Z',
       },
     });
   }
 
   public completeFinalization(): Promise<boolean> {
+    this.claimed = false;
+    this.finalized = true;
+    this.verified = false;
     return Promise.resolve(true);
   }
 
   public getStatus(interactionId: string): Promise<
+    | { status: 'expired'; finalized: true }
     | { status: 'pending'; code: string }
     | {
         status: 'verified';
@@ -126,6 +142,9 @@ export class VerifiedInteractionStore {
         resolvedAt: string;
       }
   > {
+    if (this.finalized && interactionId === this.interactionId) {
+      return Promise.resolve({ status: 'expired', finalized: true });
+    }
     // Verification state is bound to one interaction, matching the real store.
     return Promise.resolve(
       this.verified && interactionId === this.interactionId
@@ -138,27 +157,39 @@ export class VerifiedInteractionStore {
     );
   }
 
+  public discardFinalization(): Promise<boolean> {
+    this.claimed = false;
+    this.verified = false;
+    return Promise.resolve(true);
+  }
+
   public releaseFinalization(): Promise<boolean> {
     this.claimed = false;
     return Promise.resolve(true);
   }
 
+  public renew(interactionId: string): Promise<string> {
+    return this.allocate(interactionId);
+  }
+
   public reset(interactionId: string): Promise<boolean> {
-    if (!this.verified || interactionId !== this.interactionId) {
+    if (!(this.verified || this.finalized) || interactionId !== this.interactionId) {
       return Promise.resolve(false);
     }
+    this.finalized = false;
     this.verified = false;
     return Promise.resolve(true);
   }
 }
 
-export function createTestAdapter(clients: Record<string, AdapterPayload>): AdapterFactory {
-  const state: StoredAdapterState = {
-    records: new Map(
-      Object.entries(clients).map(([clientId, payload]) => [`Client:${clientId}`, payload]),
-    ),
-    uidIndexes: new Map(),
-  };
+export function createTestAdapter(
+  clients: Record<string, AdapterPayload>,
+  records = new Map<string, AdapterPayload>(),
+): AdapterFactory {
+  for (const [clientId, payload] of Object.entries(clients)) {
+    records.set(`Client:${clientId}`, payload);
+  }
+  const state: StoredAdapterState = { records, uidIndexes: new Map() };
   return (model: string): Adapter => new TestMemoryAdapter(model, state);
 }
 

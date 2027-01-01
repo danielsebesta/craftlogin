@@ -16,10 +16,16 @@ const DOCS_CSP = [
   "style-src 'self'",
 ].join('; ');
 
-export function registerDocsRoutes(server: FastifyInstance): void {
+export interface DocsRoutesOptions {
+  readonly issuer: string;
+}
+
+export function registerDocsRoutes(server: FastifyInstance, options: DocsRoutesOptions): void {
   const sendDocs = async (_request: unknown, reply: FastifyReply): Promise<void> => {
     setDocsHeaders(reply);
-    await reply.type('text/html; charset=utf-8').send(renderDocsPage());
+    await reply
+      .type('text/html; charset=utf-8')
+      .send(renderDocsPage({ share: { issuer: options.issuer, path: '/docs/' } }));
   };
 
   server.get('/docs', { schema: landingPageRouteSchema }, sendDocs);

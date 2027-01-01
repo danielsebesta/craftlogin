@@ -21,7 +21,7 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const uuid = developerUuidSchema.parse(resolved);
+  const uuid = developerUuidSchema.parse(resolved.uuid);
 
   const environment = loadEnvironment();
   const database = createDatabaseClient(environment.databaseUrl);

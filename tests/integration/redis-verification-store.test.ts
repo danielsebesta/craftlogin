@@ -8,13 +8,18 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { RedisOidcAdapter } from '../../src/oauth/redis-oidc-adapter.js';
 import {
   RedisVerificationStore,
+  VerificationStateError,
   type VerificationClaim,
 } from '../../src/verification/redis-verification-store.js';
 
 const redisUrl = requireRedisUrl();
 
+const playerOne = { uuid: '123e4567-e89b-42d3-a456-426614174000', username: 'PlayerOne' };
+
 describe('RedisVerificationStore', (): void => {
   const keyPrefix = `craftlogin:test:${randomUUID()}`;
+  const interactionKeyOf = (id: string): string =>
+    `${keyPrefix}:interaction:${createHash('sha256').update(id, 'utf8').digest('hex')}`;
   let redis: Redis | null = null;
   let store: RedisVerificationStore | null = null;
 
@@ -173,7 +178,10 @@ describe('RedisVerificationStore', (): void => {
       throw new Error('Expected the released finalization claim to be reclaimable');
     }
     expect(await verificationStore.completeFinalization(reclaimed.claim)).toBe(true);
-    expect(await verificationStore.getStatus(interactionId)).toEqual({ status: 'expired' });
+    expect(await verificationStore.getStatus(interactionId)).toEqual({
+      finalized: true,
+      status: 'expired',
+    });
   });
 
   it('restores an unexpired code when persistence fails', async (): Promise<void> => {
@@ -309,6 +317,94 @@ describe('RedisVerificationStore', (): void => {
     expect(await verificationStore.getStatus(interactionId)).toEqual({ status: 'expired' });
   });
 
+  it('keeps the code and the resolved record to five minutes each', async (): Promise<void> => {
+    const client = requireRedis(redis);
+    const verification = requireStore(store);
+    const id = randomUUID();
+    const key = interactionKeyOf(id);
+    const fiveMinutes = 5 * 60 * 1_000;
+
+    const code = await verification.allocate(id);
+    // A reload hands out the same code and gives it no extra time.
+    await client.pexpire(key, 1_000);
+    await expect(verification.allocate(id)).resolves.toBe(code);
+    expect(await client.pttl(key)).toBeLessThanOrEqual(1_000);
+    expect(await client.pttl(`${keyPrefix}:code:${code}`)).toBeLessThanOrEqual(fiveMinutes);
+
+    const claim = await verification.claim(code);
+    if (claim === null) throw new Error('Expected the code to be claimable');
+    await verification.complete(claim, playerOne, new Date(), 'minecraft_online_mode', 'K7X2QM');
+    expect(await client.pttl(key)).toBeLessThanOrEqual(fiveMinutes);
+    // Reading the page, a wrong code and a rejected renewal never prolong a resolved record.
+    await client.pexpire(key, 1_000);
+    await verification.getStatus(id);
+    await expect(verification.claimVerified(id, 'ZZZZ99')).resolves.toEqual({
+      status: 'code_mismatch',
+    });
+    await expect(verification.renew(id)).rejects.toBeInstanceOf(VerificationStateError);
+    expect(await client.pttl(key)).toBeLessThanOrEqual(1_000);
+  });
+
+  it('issues a new code once the old one ran out, and the old one stays dead', async (): Promise<void> => {
+    const client = requireRedis(redis);
+    const verification = requireStore(store);
+    const id = randomUUID();
+    const code = await verification.allocate(id);
+    await client.del(interactionKeyOf(id), `${keyPrefix}:code:${code}`);
+    await expect(verification.getStatus(id)).resolves.toEqual({ status: 'expired' });
+
+    const next = await verification.allocate(id);
+
+    expect(next).not.toBe(code);
+    await expect(verification.claim(code)).resolves.toBeNull();
+    await expect(verification.hasPendingCode(next)).resolves.toBe(true);
+  });
+
+  it('replaces only a code that nobody has used', async (): Promise<void> => {
+    const client = requireRedis(redis);
+    const verification = requireStore(store);
+    const id = randomUUID();
+    const first = await verification.allocate(id);
+    await client.pexpire(interactionKeyOf(id), 1_000);
+
+    const second = await verification.renew(id, 'Example App');
+
+    expect(second).not.toBe(first);
+    expect(await client.pttl(interactionKeyOf(id))).toBeGreaterThan(290_000);
+    await expect(verification.claim(first)).resolves.toBeNull();
+    const claim = await verification.claim(second);
+    expect(claim).toMatchObject({ clientName: 'Example App' });
+    if (claim === null) throw new Error('Expected the new code to be claimable');
+
+    // From the first join on, neither a new code nor a new page can take the record away.
+    await expect(verification.renew(id)).rejects.toBeInstanceOf(VerificationStateError);
+    await expect(verification.complete(claim, playerOne, new Date())).resolves.toBe(true);
+  });
+
+  it('cannot reset a finalizing record with a new code or another skin username', async (): Promise<void> => {
+    const client = requireRedis(redis);
+    const verification = requireStore(store);
+    const skins = new RedisSkinVerificationStore(client, `${keyPrefix}:skins`);
+    const id = randomUUID();
+    await verification.allocate(id);
+    const claim = await verification.claimInteraction(id);
+    if (claim === null) throw new Error('Expected the interaction claim');
+    await verification.complete(claim, playerOne, new Date(), 'minecraft_profile_skin');
+    const finalization = await verification.claimVerified(id);
+    if (finalization.status !== 'claimed') throw new Error('Expected the finalization claim');
+
+    await expect(verification.allocate(id)).rejects.toBeInstanceOf(VerificationStateError);
+    await expect(verification.renew(id)).rejects.toBeInstanceOf(VerificationStateError);
+    await skins.discard(id);
+    await expect(verification.reset(id)).resolves.toBe(false);
+
+    await expect(verification.getStatus(id)).resolves.toMatchObject({
+      player: playerOne,
+      status: 'verified',
+    });
+    await expect(verification.completeFinalization(finalization.claim)).resolves.toBe(true);
+  });
+
   it('requires the in-game confirmation code for online-mode finalization', async (): Promise<void> => {
     const verificationStore = requireStore(store);
     const interactionId = `interaction-${randomUUID()}`;
@@ -409,6 +505,103 @@ describe('RedisVerificationStore', (): void => {
       ),
     );
     expect(outcomes.filter((result) => result.status === 'claimed')).toHaveLength(1);
+    expect(outcomes.filter((result) => result.status === 'finalizing')).toHaveLength(7);
+  });
+
+  it('remembers a confirmed sign-in without its identity until the player rejects it', async (): Promise<void> => {
+    const client = requireRedis(redis);
+    const verification = requireStore(store);
+    const id = randomUUID();
+    const finalize = async (): Promise<void> => {
+      const claim = await verification.claim(await verification.allocate(id));
+      if (claim === null) throw new Error('Expected the code to be claimable');
+      await verification.complete(claim, playerOne, new Date(), 'minecraft_online_mode', 'K7X2QM');
+      const finalization = await verification.claimVerified(id, 'K7X2QM');
+      if (finalization.status !== 'claimed') throw new Error('Expected the finalization claim');
+      await expect(verification.completeFinalization(finalization.claim)).resolves.toBe(true);
+    };
+
+    await finalize();
+    await expect(client.hgetall(interactionKeyOf(id))).resolves.toEqual({ status: 'finalized' });
+    const lifetime = await client.pttl(interactionKeyOf(id));
+    expect(lifetime).toBeGreaterThan(0);
+    expect(lifetime).toBeLessThanOrEqual(5 * 60 * 1_000);
+    await expect(verification.claimVerified(id, 'K7X2QM')).resolves.toEqual({
+      status: 'finalized',
+    });
+
+    // "Not you" and starting over both end it for good.
+    await expect(verification.reset(id)).resolves.toBe(true);
+    await expect(verification.claimVerified(id, 'K7X2QM')).resolves.toEqual({
+      status: 'unavailable',
+    });
+    await finalize();
+    const next = await verification.allocate(id);
+    await expect(verification.hasPendingCode(next)).resolves.toBe(true);
+    await expect(verification.claimVerified(id, 'K7X2QM')).resolves.toEqual({
+      status: 'unavailable',
+    });
+  });
+
+  it('drops an identity that cannot be stored, but only for the running claim', async (): Promise<void> => {
+    const verification = requireStore(store);
+    const id = randomUUID();
+    const claim = await verification.claim(await verification.allocate(id));
+    if (claim === null) throw new Error('Expected the code to be claimable');
+    await verification.complete(claim, playerOne, new Date());
+    const finalization = await verification.claimVerified(id);
+    if (finalization.status !== 'claimed') throw new Error('Expected the finalization claim');
+
+    await expect(
+      verification.discardFinalization({ ...finalization.claim, claimId: randomUUID() }),
+    ).resolves.toBe(false);
+    await expect(verification.claimVerified(id)).resolves.toEqual({ status: 'finalizing' });
+
+    await expect(verification.discardFinalization(finalization.claim)).resolves.toBe(true);
+    await expect(verification.getStatus(id)).resolves.toEqual({ status: 'expired' });
+    await expect(verification.claimVerified(id)).resolves.toEqual({ status: 'unavailable' });
+    // The same sign-in request goes on with a new code.
+    await expect(verification.hasPendingCode(await verification.allocate(id))).resolves.toBe(true);
+  });
+
+  it('leaves nothing to repeat when the player rejects the identity during the claim', async (): Promise<void> => {
+    const verification = requireStore(store);
+    for (const outcome of [
+      'completeFinalization',
+      'discardFinalization',
+      'releaseFinalization',
+    ] as const) {
+      const id = randomUUID();
+      const claim = await verification.claim(await verification.allocate(id));
+      if (claim === null) throw new Error('Expected the code to be claimable');
+      await verification.complete(claim, playerOne, new Date());
+      const finalization = await verification.claimVerified(id);
+      if (finalization.status !== 'claimed') throw new Error('Expected the finalization claim');
+
+      // The running claim still wins, whatever becomes of it.
+      await expect(verification.reset(id)).resolves.toBe(false);
+      await expect(verification[outcome](finalization.claim)).resolves.toBe(true);
+
+      await expect(verification.getStatus(id)).resolves.toEqual({ status: 'expired' });
+      await expect(verification.claimVerified(id)).resolves.toEqual({ status: 'unavailable' });
+    }
+  });
+
+  it('keeps an unused code that still lives long enough for the skin method', async (): Promise<void> => {
+    const client = requireRedis(redis);
+    const verification = requireStore(store);
+    const id = randomUUID();
+    const code = await verification.allocate(id);
+
+    await client.pexpire(interactionKeyOf(id), 125_000);
+    await expect(verification.renew(id)).resolves.toBe(code);
+    // Keeping it never extends it.
+    expect(await client.pttl(interactionKeyOf(id))).toBeLessThanOrEqual(125_000);
+    await expect(verification.hasPendingCode(code)).resolves.toBe(true);
+
+    await client.pexpire(interactionKeyOf(id), 119_000);
+    await expect(verification.renew(id)).resolves.not.toBe(code);
+    await expect(verification.hasPendingCode(code)).resolves.toBe(false);
   });
 
   it('atomically consumes an authorization code once and stores no plaintext code', async (): Promise<void> => {

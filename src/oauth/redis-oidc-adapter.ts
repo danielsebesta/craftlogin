@@ -8,6 +8,8 @@ import { english } from '../locales/en.js';
 import { sessionPastAbsoluteLifetime, SESSION_ABSOLUTE_TTL_SECONDS } from './session-security.js';
 
 const CLOCK_TOLERANCE_SECONDS = 15;
+// Long enough for a second click or a reload of the deletion form.
+const DELETED_SESSION_TTL_SECONDS = 5 * 60;
 const MODEL_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]{0,63}$/u;
 const GRANTABLE_MODELS = new Set([
   'AccessToken',
@@ -63,8 +65,23 @@ if ARGV[5] ~= '' then
   if grantTtl < tonumber(ARGV[2]) then
     redis.call('PEXPIRE', ARGV[5], ARGV[2])
   end
+  -- A grant that keeps refreshing would otherwise index expired tokens forever.
+  -- A fixed sample keeps this write constant-time while expired members still drain.
+  for _, member in ipairs(redis.call('SRANDMEMBER', ARGV[5], 8)) do
+    if redis.call('EXISTS', member) == 0 then
+      redis.call('SREM', ARGV[5], member)
+    end
+  end
 end
 return 1
+`;
+
+// One use of a DPoP proof is one key creation, so concurrent replays have one winner.
+const CREATE_ONCE_SCRIPT = `
+if redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2], 'NX') then
+  return 1
+end
+return 0
 `;
 
 // The artifact stays readable until it expires so a replay reaches oidc-provider
@@ -131,6 +148,14 @@ redis.call('DEL', KEYS[1])
 return 1
 `;
 
+// These records are created by unauthenticated requests. A Session joins them while it has
+// no account; afterwards it legitimately grows with the clients a player signs in to.
+const ANONYMOUS_MODELS: ReadonlySet<string> = new Set([
+  'Interaction',
+  'PushedAuthorizationRequest',
+]);
+const ANONYMOUS_ENVELOPE_MAX_BYTES = 12 * 1_024;
+
 type StoredJson = null | boolean | number | string | StoredJson[] | StoredJsonObject;
 interface StoredJsonObject {
   [key: string]: StoredJson;
@@ -186,11 +211,35 @@ export class RedisOidcAdapter implements Adapter {
       indexValue: uidKey === null && userCodeKey === null ? null : id,
     };
 
+    const serialized = JSON.stringify(envelope);
+    if (
+      (ANONYMOUS_MODELS.has(this.model) ||
+        (this.model === 'Session' && payload.accountId === undefined)) &&
+      Buffer.byteLength(serialized, 'utf8') > ANONYMOUS_ENVELOPE_MAX_BYTES
+    ) {
+      throw new errors.InvalidRequest(english.api.oauthRequestTooLarge);
+    }
+    if (this.model === 'ReplayDetection') {
+      const created = scriptBooleanSchema.parse(
+        await this.redis.eval(
+          CREATE_ONCE_SCRIPT,
+          1,
+          this.artifactKey(id),
+          serialized,
+          ttlMilliseconds,
+        ),
+      );
+      if (created === 0) {
+        throw new errors.InvalidDpopProof(english.api.oauthArtifactUnavailable);
+      }
+      return;
+    }
+
     await this.redis.eval(
       UPSERT_SCRIPT,
       1,
       this.artifactKey(id),
-      JSON.stringify(envelope),
+      serialized,
       ttlMilliseconds,
       uidKey ?? '',
       userCodeKey ?? '',
@@ -229,6 +278,23 @@ export class RedisOidcAdapter implements Adapter {
       Math.floor(Date.now() / 1000),
       SESSION_ABSOLUTE_TTL_SECONDS,
     );
+  }
+
+  /**
+   * Notes that the account behind this session was deleted, so a repeated deletion can say so.
+   * The note holds nothing but the hash of the session ID.
+   */
+  public async rememberDeletedAccount(sessionId: string): Promise<void> {
+    await this.redis.eval(
+      "redis.call('SET', KEYS[1], '1', 'EX', ARGV[1]); return 1",
+      1,
+      this.indexKey('session-deleted', sessionId),
+      DELETED_SESSION_TTL_SECONDS,
+    );
+  }
+
+  public async endedByAccountDeletion(sessionId: string): Promise<boolean> {
+    return (await this.redis.get(this.indexKey('session-deleted', sessionId))) !== null;
   }
 
   private async sessionInvalidated(payload: AdapterPayload): Promise<boolean> {
