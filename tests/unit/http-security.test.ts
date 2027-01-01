@@ -1,3 +1,4 @@
+import multipart from '@fastify/multipart';
 import Fastify from 'fastify';
 import { registerOidcHttpRoutes } from '../../src/api/oauth-http-routes.js';
 import { registerRateLimiting } from '../../src/api/rate-limit.js';
@@ -172,6 +173,44 @@ describe('structured logger', (): void => {
     }
     expect(output).not.toContain('raw-code');
   });
+
+  it('redacts the header objects that libraries log inside their own', async (): Promise<void> => {
+    let output = '';
+    const loggerInstance = createLogger('trace', {
+      write: (message): void => {
+        output += message;
+      },
+    });
+    const server = Fastify({ loggerInstance });
+    await server.register(multipart);
+    server.post('/upload', async (request) => {
+      await (await request.file())?.toBuffer();
+      return { cookie: request.headers.cookie };
+    });
+
+    const response = await server.inject({
+      headers: {
+        authorization: 'Bearer raw-token',
+        'content-type': 'multipart/form-data; boundary=edge',
+        cookie: '__Host-craftlogin_session=raw-session',
+        dpop: 'raw-proof',
+        'x-csrf-token': 'raw-csrf-token',
+      },
+      method: 'POST',
+      payload:
+        '--edge\r\ncontent-disposition: form-data; name="icon"; filename="a.png"\r\n\r\nx\r\n--edge--\r\n',
+      url: '/upload',
+    });
+    await server.close();
+    loggerInstance.trace({ outer: { inner: { headers: { 'set-cookie': ['raw-set-cookie'] } } } });
+
+    expect(output).toContain('busboyOptions');
+    for (const secret of ['raw-token', 'raw-session', 'raw-proof', 'raw-csrf', 'raw-set-cookie']) {
+      expect(output, secret).not.toContain(secret);
+    }
+    // Redaction works on a copy, so the request keeps its headers.
+    expect(response.json()).toEqual({ cookie: '__Host-craftlogin_session=raw-session' });
+  });
 });
 
 describe('raw OIDC proxy boundary', (): void => {
@@ -181,20 +220,32 @@ describe('raw OIDC proxy boundary', (): void => {
       await registerRateLimiting(api);
       registerSharedSchemas(api);
       const seen: unknown[] = [];
-      registerOidcHttpRoutes(api, (request, response): void => {
-        seen.push({
-          ip: request.headers['x-forwarded-for'],
-          proto: request.headers['x-forwarded-proto'],
-        });
-        response.end();
-      });
+      registerOidcHttpRoutes(
+        api,
+        (request, response): void => {
+          seen.push({
+            forwardedHost: request.headers['x-forwarded-host'],
+            host: request.headers.host,
+            ip: request.headers['x-forwarded-for'],
+            proto: request.headers['x-forwarded-proto'],
+          });
+          response.end();
+        },
+        'https://craftlogin.test',
+      );
       await api.ready();
-      const headers = { 'x-forwarded-for': '203.0.113.1', 'x-forwarded-proto': 'https' };
+      const headers = {
+        host: 'attacker.example',
+        'x-forwarded-for': '203.0.113.1',
+        'x-forwarded-host': 'attacker.example',
+        'x-forwarded-proto': 'https',
+      };
       await api.inject({ url: '/oauth2/jwks', headers, remoteAddress: '192.0.2.99' });
       await api.inject({ url: '/oauth2/jwks', headers, remoteAddress: '127.0.0.1' });
+      const canonicalHost = { forwardedHost: 'craftlogin.test', host: 'craftlogin.test' };
       expect(seen).toEqual([
-        { ip: '192.0.2.99', proto: 'http' },
-        { ip: '203.0.113.1', proto: 'https' },
+        { ...canonicalHost, ip: '192.0.2.99', proto: 'http' },
+        { ...canonicalHost, ip: '203.0.113.1', proto: 'https' },
       ]);
     } finally {
       await api.close();

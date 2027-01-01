@@ -11,146 +11,145 @@ export const interactionScript = `
   document.querySelectorAll('[data-go-back]').forEach((element) => {
     if (!(element instanceof HTMLButtonElement)) return;
     element.hidden = false;
+    element.closest('[hidden]')?.removeAttribute('hidden');
     element.addEventListener('click', () => {
       window.history.back();
     });
   });
 
-  document.querySelectorAll('[data-copy-target]').forEach((element) => {
-    if (!(element instanceof HTMLButtonElement)) return;
-    const selector = element.dataset.copyTarget;
-    if (selector === undefined || selector.length === 0) return;
-    const target = document.querySelector(selector);
-    if (!(target instanceof HTMLElement)) return;
-    element.hidden = false;
-    element.addEventListener('click', () => {
-      const clipboard = navigator.clipboard;
-      if (clipboard === undefined) return;
-      void clipboard.writeText(target.textContent ?? '').then(
-        () => {
-          element.textContent = element.dataset.copiedLabel ?? element.textContent;
-        },
-        () => undefined,
-      );
-    });
-  });
-
-  const continueForm = document.querySelector('[data-continue-form]');
-  const panels = Array.from(document.querySelectorAll('[data-method-panel]'));
-  const choices = Array.from(document.querySelectorAll('[data-method-choice]'));
-  const activePolls = new WeakSet();
-
-  if (continueForm instanceof HTMLFormElement && panels.length > 0) continueForm.hidden = true;
-
-  const startPolling = (region) => {
-    if (!(region instanceof HTMLElement) || activePolls.has(region)) return;
-    const status = region.querySelector('[data-verification]') ?? region;
-    if (!(status instanceof HTMLElement)) return;
-    const message = status.querySelector('[data-status-message]');
-    const statusUrl = status.dataset.statusUrl;
-    const pendingMessage = status.dataset.pendingMessage;
-    const verifiedMessage = status.dataset.verifiedMessage;
-    const expiredMessage = status.dataset.expiredMessage;
-    const networkMessage = status.dataset.networkMessage;
-    const stoppedMessage = status.dataset.stoppedMessage;
-    const maximumAttempts = Number.parseInt(status.dataset.maximumAttempts ?? '', 10);
-    if (!(message instanceof HTMLElement) || statusUrl === undefined || pendingMessage === undefined || verifiedMessage === undefined || expiredMessage === undefined || networkMessage === undefined || stoppedMessage === undefined || !Number.isSafeInteger(maximumAttempts)) return;
-    activePolls.add(region);
-    if (continueForm instanceof HTMLFormElement) continueForm.hidden = true;
+  // One chain of checks serves the whole page, whichever method the player opened.
+  const watch = (root) => {
+    const statusUrl = root.dataset.statusUrl;
+    const maximumAttempts = Number.parseInt(root.dataset.maximumAttempts, 10);
+    const regions = [...root.querySelectorAll('[data-status-region]')];
     let attempts = 0;
     let delay = 2000;
-    const show = (text, state) => { message.textContent = text; message.dataset.state = state; };
-    const schedule = () => {
-      attempts += 1;
-      if (attempts >= maximumAttempts) {
-        show(stoppedMessage, 'stopped');
-        if (continueForm instanceof HTMLFormElement) continueForm.hidden = false;
+    let started = false;
+    let checking = false;
+    let ended = false;
+    let timer;
+
+    const show = (state) => {
+      regions.forEach((region) => {
+        const message = region.querySelector('[data-status-message]');
+        const text = region.dataset[state + 'Message'];
+        // Writing the same text again would make a screen reader repeat it.
+        if (message.textContent !== text) message.textContent = text;
+        message.dataset.state = state;
+      });
+      root.querySelectorAll('[data-show-on]').forEach((element) => {
+        element.hidden = element.dataset.showOn !== state;
+      });
+      root.querySelectorAll('[data-hide-on]').forEach((element) => {
+        element.hidden = element.dataset.hideOn === state;
+      });
+    };
+
+    // The server decides what comes next: the shared confirm/not-you screen, or the page that
+    // says the request is over. Completing the sign-in always needs an explicit click there.
+    const reopen = () => {
+      ended = true;
+      window.location.replace(window.location.pathname);
+    };
+
+    const check = async () => {
+      const response = await window.fetch(statusUrl, { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' }, signal: AbortSignal.timeout?.(20000) });
+      if (response.status === 404 || response.status === 409 || response.status === 410) {
+        reopen();
         return;
       }
-      window.setTimeout(poll, delay);
+      if (!response.ok) {
+        show('network');
+        return;
+      }
+      const { status } = await response.json();
+      show(status === 'verified' || status === 'expired' ? status : 'pending');
+      if (status === 'verified') reopen();
+      if (status === 'expired') ended = true;
+    };
+
+    const poll = async () => {
+      if (checking || ended) return;
+      window.clearTimeout(timer);
+      checking = true;
+      attempts += 1;
+      try {
+        await check();
+      } catch {
+        show('network');
+      }
+      checking = false;
+      if (ended) return;
+      if (attempts >= maximumAttempts) {
+        ended = true;
+        show('stopped');
+        return;
+      }
+      timer = window.setTimeout(poll, delay);
       delay = Math.min(Math.round(delay * 1.2), 10000);
     };
-    const poll = async () => {
-      try {
-        const response = await window.fetch(statusUrl, { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' } });
-        if (!response.ok) { show(networkMessage, 'network-error'); schedule(); return; }
-        const result = await response.json();
-        if (result.status === 'verified') {
-          show(verifiedMessage, 'verified');
-          // The server re-renders this page as the shared confirm/not-you
-          // screen; completing the sign-in requires an explicit click.
-          window.location.reload();
-          return;
-        }
-        if (result.status === 'expired') { show(expiredMessage, 'expired'); return; }
-        show(pendingMessage, 'pending');
-        schedule();
-      } catch { show(networkMessage, 'network-error'); schedule(); }
+
+    // Coming back from the game should not wait for the next slot. poll() replaces the
+    // pending timer, so there is still one chain, and each check counts as an attempt.
+    const checkNow = () => {
+      if (started && document.visibilityState === 'visible') void poll();
     };
-    schedule();
+    window.addEventListener('focus', checkNow);
+    document.addEventListener('visibilitychange', checkNow);
+
+    const start = () => {
+      const choices = [...root.querySelectorAll('[data-method-choice]')];
+      const panel = choices.length === 0
+        ? root
+        : choices.find((choice) => choice.checked)?.closest('.method-item');
+      if (started || !panel?.querySelector('[data-status-region]')) return;
+      started = true;
+      timer = window.setTimeout(poll, delay);
+    };
+    root.addEventListener('change', start);
+    // A browser can restore the chosen method without a change event.
+    window.addEventListener('pageshow', start);
+    start();
   };
 
-  const activate = (id) => {
-    panels.forEach((panel) => { panel.hidden = panel.dataset.methodPanel !== id; });
-    const selected = panels.find((panel) => panel.dataset.methodPanel === id);
-    if (selected !== undefined && (id === 'online' || id === 'skin')) startPolling(selected);
-  };
-
-  if (choices.length > 0) {
-    panels.forEach((panel) => { panel.hidden = true; });
-    choices.forEach((choice) => choice.addEventListener('change', () => { if (choice instanceof HTMLInputElement && choice.checked) activate(choice.value); }));
-    const checked = choices.find((choice) => choice instanceof HTMLInputElement && choice.checked);
-    if (checked instanceof HTMLInputElement) activate(checked.value);
-  } else {
-    panels.forEach((panel) => { if (panel.dataset.methodPanel === 'online' || panel.dataset.methodPanel === 'skin') startPolling(panel); });
-  }
+  document.querySelectorAll('[data-status-url]').forEach(watch);
 
   document.querySelectorAll('[data-skin-lookup]').forEach((form) => {
-    if (!(form instanceof HTMLFormElement)) return;
     const input = form.querySelector('[data-skin-username]');
-    const button = form.querySelector('[data-skin-start]');
+    const result = form.querySelector('[data-skin-lookup-result]');
     const status = form.querySelector('[data-skin-lookup-status]');
     const avatar = form.querySelector('[data-skin-avatar]');
-    const lookupUrl = form.dataset.lookupUrl;
-    const avatarUrlTemplate = form.dataset.avatarUrlTemplate;
-    if (!(input instanceof HTMLInputElement) || !(button instanceof HTMLButtonElement) || !(status instanceof HTMLElement) || lookupUrl === undefined) return;
     let timer;
     let controller;
-    let ready = false;
-    const setStatus = (text) => { status.textContent = text; };
-    const setAvatar = (uuid) => {
-      if (!(avatar instanceof HTMLImageElement) || avatarUrlTemplate === undefined) return;
-      if (uuid === undefined) {
-        avatar.hidden = true;
-        avatar.removeAttribute('src');
-        return;
-      }
-      avatar.src = avatarUrlTemplate.replace('{uuid}', encodeURIComponent(uuid));
-      avatar.hidden = false;
+    const show = (text, uuid) => {
+      result.hidden = text === undefined;
+      status.textContent = text ?? '';
+      avatar.hidden = uuid === undefined;
+      if (uuid !== undefined) avatar.src = form.dataset.avatarUrlTemplate.replace('{uuid}', encodeURIComponent(uuid));
     };
-    const lookup = async () => {
-      const username = input.value.trim();
-      ready = false;
-      button.disabled = true;
-      if (!/^[A-Za-z0-9_]{3,16}$/.test(username)) { setStatus(''); setAvatar(); return; }
-      controller?.abort();
+    // Only a preview: the server checks the name again and explains what is wrong with it.
+    const lookup = async (username) => {
       controller = new AbortController();
       try {
-        const response = await window.fetch(lookupUrl + '?username=' + encodeURIComponent(username), { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' }, signal: controller.signal });
+        const response = await window.fetch(form.dataset.lookupUrl + '?username=' + encodeURIComponent(username), { cache: 'no-store', credentials: 'same-origin', headers: { accept: 'application/json' }, signal: controller.signal });
         if (!response.ok) throw new Error('lookup');
-        const result = await response.json();
-        if (result.found === true) {
-          input.value = result.username;
-          ready = true;
-          button.disabled = false;
-          setStatus(result.hasSkin === true ? (form.dataset.lookupSkinMessage ?? '') : (form.dataset.lookupFoundMessage ?? ''));
-          setAvatar(typeof result.uuid === 'string' ? result.uuid : undefined);
-        } else { setStatus(form.dataset.lookupNotFoundMessage ?? ''); setAvatar(); }
-      } catch (error) { if (error?.name !== 'AbortError') { setStatus(form.dataset.lookupUnavailableMessage ?? ''); setAvatar(); } }
+        const player = await response.json();
+        if (player.found === true) show(form.dataset.lookupFoundMessage, player.uuid);
+        else show(form.dataset.lookupNotFoundMessage);
+      } catch (error) {
+        if (error?.name !== 'AbortError') show(form.dataset.lookupUnavailableMessage);
+      }
     };
-    button.disabled = true;
-    input.addEventListener('input', () => { window.clearTimeout(timer); timer = window.setTimeout(() => { void lookup(); }, 450); });
-    form.addEventListener('submit', (event) => { if (!ready) event.preventDefault(); });
+    input.addEventListener('input', () => {
+      window.clearTimeout(timer);
+      controller?.abort();
+      const username = input.value.trim();
+      if (!/^[A-Za-z0-9_]{3,16}$/.test(username)) {
+        show();
+        return;
+      }
+      timer = window.setTimeout(() => { void lookup(username); }, 450);
+    });
   });
 })();
 `;

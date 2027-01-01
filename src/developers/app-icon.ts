@@ -56,7 +56,7 @@ export async function normalizeAppIcon(input: Uint8Array): Promise<NormalizedApp
 }
 
 function readPngDimensions(input: Uint8Array): IconDimensions {
-  if (input.byteLength === 0 || input.byteLength > APP_ICON_MAX_BYTES) {
+  if (input.byteLength > APP_ICON_MAX_BYTES) {
     throw new AppIconError(
       'too-large-bytes',
       `The icon must be at most ${APP_ICON_MAX_BYTES.toString()} bytes`,
