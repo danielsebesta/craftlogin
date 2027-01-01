@@ -1,14 +1,11 @@
 import { uiBaseStyles } from './ui/base.js';
 import { uiControlStyles } from './ui/controls.js';
+import { readingStyles } from './ui/reading.js';
 
 const legalPageStyles = `
 .legal-page {
   max-width: var(--reading-width);
   margin-inline: auto;
-}
-
-.legal-page > h1 {
-  margin-bottom: var(--s3);
 }
 
 .legal-updated {
@@ -32,4 +29,4 @@ const legalPageStyles = `
 }
 `;
 
-export const legalStyles = `${uiBaseStyles}${uiControlStyles}${legalPageStyles}`;
+export const legalStyles = `${uiBaseStyles}${uiControlStyles}${readingStyles}${legalPageStyles}`;

@@ -16,11 +16,17 @@ const LEGAL_CSP = [
   "style-src 'self'",
 ].join('; ');
 
-export function registerLegalRoutes(server: FastifyInstance): void {
+export interface LegalRoutesOptions {
+  readonly issuer: string;
+}
+
+export function registerLegalRoutes(server: FastifyInstance, options: LegalRoutesOptions): void {
   for (const kind of ['privacy', 'terms'] as const satisfies readonly LegalPageKind[]) {
     const sendPage = async (_request: unknown, reply: FastifyReply): Promise<void> => {
       setLegalHeaders(reply);
-      await reply.type('text/html; charset=utf-8').send(renderLegalPage(kind));
+      await reply
+        .type('text/html; charset=utf-8')
+        .send(renderLegalPage(kind, { share: { issuer: options.issuer, path: `/${kind}` } }));
     };
     server.get(`/${kind}`, { schema: landingPageRouteSchema }, sendPage);
     server.get(`/${kind}/`, { schema: landingPageRouteSchema }, sendPage);

@@ -112,7 +112,7 @@ export class HttpSkinStore implements SkinStore {
           ? new MinecraftSkinUnavailableError(cause.message, { cause })
           : cause;
       });
-      if (!body.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) {
+      if (!isPng(body)) {
         throw new MinecraftSkinUnavailableError(
           'Minecraft texture service returned an invalid image',
         );
@@ -139,6 +139,10 @@ export class HttpSkinStore implements SkinStore {
 
 const base64Schema = z.string();
 
+function isPng(body: Buffer): boolean {
+  return body.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE);
+}
+
 function decodeSkinImage(cached: CachedValue | undefined, maxBytes: number): SkinImage | undefined {
   if (cached === undefined) {
     return undefined;
@@ -148,7 +152,5 @@ function decodeSkinImage(cached: CachedValue | undefined, maxBytes: number): Ski
     return undefined;
   }
   const body = Buffer.from(parsed.data, 'base64');
-  return body.length === 0 || body.length > maxBytes
-    ? undefined
-    : { body, contentType: 'image/png' };
+  return body.length > maxBytes || !isPng(body) ? undefined : { body, contentType: 'image/png' };
 }

@@ -18,18 +18,21 @@ export function renderAutoForwardPage(targetUrl: string): string {
   // line so a javascript:/data: URL can never become a clickable or
   // meta-refresh navigation if a future caller misuses the page.
   const parsed = URL.parse(targetUrl);
-  const safeTarget =
-    targetUrl.startsWith('/') && !targetUrl.startsWith('//')
+  // Browsers read a leading /\ like //, as the start of another host.
+  const safeTarget = /^\/(?![/\\])/u.test(targetUrl)
+    ? targetUrl
+    : parsed !== null && (parsed.protocol === 'https:' || parsed.protocol === 'http:')
       ? targetUrl
-      : parsed !== null && (parsed.protocol === 'https:' || parsed.protocol === 'http:')
-        ? targetUrl
-        : '/';
+      : '/';
   return renderPageDocument({
     content: `      <section class="card consent-card" aria-labelledby="forward-heading">
-        <h1 class="icon-heading" id="forward-heading">${renderIcon('login', 'heading-icon')}${escapeHtml(strings.forwardHeading)}</h1>
-        <p class="lead">${escapeHtml(strings.forwardHint)}</p>
+        <div class="consent-title">
+          ${renderIcon('login', 'message-icon message-icon-neutral')}
+          <h1 id="forward-heading">${escapeHtml(strings.forwardHeading)}</h1>
+          <p class="lead">${escapeHtml(strings.forwardHint)}</p>
+        </div>
         <div class="consent-actions">
-          <a class="button" href="${escapeHtml(safeTarget)}">${renderIcon('login', 'button-icon')}${escapeHtml(strings.forwardAction)}</a>
+          <a class="button" href="${escapeHtml(safeTarget)}">${escapeHtml(strings.forwardAction)}</a>
         </div>
       </section>`,
     footer: [strings.footer],
