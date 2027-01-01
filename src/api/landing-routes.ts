@@ -19,6 +19,7 @@ const LANDING_CSP = [
 
 export interface LandingRoutesOptions {
   readonly demoPlayer?: DemoPlayer;
+  readonly issuer: string;
   readonly showDocumentation: boolean;
 }
 
@@ -30,6 +31,7 @@ export function registerLandingRoutes(
     setLandingHeaders(reply);
     await reply.type('text/html; charset=utf-8').send(
       renderLandingPage({
+        share: { issuer: options.issuer, path: '/' },
         showDocumentation: options.showDocumentation,
         ...(options.demoPlayer === undefined ? {} : { demoPlayer: options.demoPlayer }),
       }),

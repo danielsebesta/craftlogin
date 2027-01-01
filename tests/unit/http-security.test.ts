@@ -1,3 +1,4 @@
+import multipart from '@fastify/multipart';
 import Fastify from 'fastify';
 import { registerOidcHttpRoutes } from '../../src/api/oauth-http-routes.js';
 import { registerRateLimiting } from '../../src/api/rate-limit.js';
@@ -171,6 +172,44 @@ describe('structured logger', (): void => {
       expect(output, secret).not.toContain(secret);
     }
     expect(output).not.toContain('raw-code');
+  });
+
+  it('redacts the header objects that libraries log inside their own', async (): Promise<void> => {
+    let output = '';
+    const loggerInstance = createLogger('trace', {
+      write: (message): void => {
+        output += message;
+      },
+    });
+    const server = Fastify({ loggerInstance });
+    await server.register(multipart);
+    server.post('/upload', async (request) => {
+      await (await request.file())?.toBuffer();
+      return { cookie: request.headers.cookie };
+    });
+
+    const response = await server.inject({
+      headers: {
+        authorization: 'Bearer raw-token',
+        'content-type': 'multipart/form-data; boundary=edge',
+        cookie: '__Host-craftlogin_session=raw-session',
+        dpop: 'raw-proof',
+        'x-csrf-token': 'raw-csrf-token',
+      },
+      method: 'POST',
+      payload:
+        '--edge\r\ncontent-disposition: form-data; name="icon"; filename="a.png"\r\n\r\nx\r\n--edge--\r\n',
+      url: '/upload',
+    });
+    await server.close();
+    loggerInstance.trace({ outer: { inner: { headers: { 'set-cookie': ['raw-set-cookie'] } } } });
+
+    expect(output).toContain('busboyOptions');
+    for (const secret of ['raw-token', 'raw-session', 'raw-proof', 'raw-csrf', 'raw-set-cookie']) {
+      expect(output, secret).not.toContain(secret);
+    }
+    // Redaction works on a copy, so the request keeps its headers.
+    expect(response.json()).toEqual({ cookie: '__Host-craftlogin_session=raw-session' });
   });
 });
 

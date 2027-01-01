@@ -2,7 +2,7 @@
 
 # Build stages use the same Debian release as the distroless runtime so native
 # modules and Prisma engines are built against the glibc and OpenSSL they run on.
-FROM node:24-trixie-slim AS base
+FROM node:25-trixie-slim AS base
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssl \
     && rm -rf /var/lib/apt/lists/*

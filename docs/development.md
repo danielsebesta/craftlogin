@@ -39,26 +39,35 @@ caddy reverse-proxy --from https://localhost:3443 --to http://127.0.0.1:3000
 
 ## Developer Console
 
-OAuth client registration is never anonymous. Bootstrap the first administrator by Minecraft name or
-canonical UUID:
+Registration is open but never anonymous. Any player who signs in to `/developers` by joining the
+server or with Microsoft becomes a developer and can own up to 25 applications. The administrator
+role is granted only by another administrator, by `DEVELOPER_OWNER`, or from a trusted shell with a
+Minecraft name or canonical UUID:
 
 ```sh
 npm run admin:grant -- Notch
 ```
 
-Then open `/developers`. The console is a first-party OIDC client on the standard authorization flow
-— there is no parallel login. Administrators manage developer roles and application verification
-labels; developers create public or confidential clients with 64×64 PNG icons and opt them in to
-skin sign-in. Changing a verified application's redirect URIs or icon clears its verified label for
-every actor, including administrators, so the change goes through review.
+The command also lifts a block on that account. A container deployment needs a
+[different command](self-hosting.md#operator-account).
+
+The console and the sign-in on `/account` are first-party OIDC clients on the standard authorization
+flow. There is no parallel login. Developers create public or confidential clients with 64×64 PNG
+icons and opt them in to skin sign-in. Administrators change roles, decide about verified badges and
+block or unblock developers. A block ends the developer's console sessions and stops their
+applications until an administrator lifts it.
+
+Changing a verified application's redirect URIs or icon clears its verified badge for every actor,
+including administrators, so the change goes through review. The badge is never a permission.
 
 ## Quality gates
 
 ```sh
 npm run check                  # format, lint, typecheck, schema validation, OpenAPI drift, unit tests
 TEST_REDIS_URL='redis://localhost:6379' npm run test:integration:redis
-TEST_DATABASE_URL='<isolated-test-db-url>' npm run test:integration:postgres
+TEST_DATABASE_URL='<url-of-a-test-database>' npm run test:integration:postgres
 npm run openapi:generate       # regenerate openapi.yaml after schema changes
 ```
 
-The PostgreSQL suite deletes rows globally; point `TEST_DATABASE_URL` at a disposable database.
+The PostgreSQL suite empties whole tables. Point `TEST_DATABASE_URL` at a separate, disposable
+database. The suites that wipe tables refuse a database whose name does not contain `test`.

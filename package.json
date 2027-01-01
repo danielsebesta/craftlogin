@@ -11,7 +11,7 @@
   "overrides": {
     "deepmerge-ts": "8.0.2",
     "effect": "3.22.6",
-    "mysql2": "3.24.6",
+    "mysql2": "3.27.0",
     "uuid": "14.0.3",
     "glob": "14.0.6",
     "minimatch": "11.0.12"
@@ -40,7 +40,7 @@
     "start:production": "node dist/main.js",
     "test": "vitest run tests/unit",
     "test:integration": "vitest run --no-file-parallelism tests/integration",
-    "test:integration:postgres": "vitest run --no-file-parallelism tests/integration/postgres-oidc-adapter.test.ts tests/integration/postgres-app-icon.test.ts tests/integration/postgres-app-updates.test.ts tests/integration/postgres-app-verification.test.ts tests/integration/postgres-developer-access.test.ts tests/integration/postgres-identity-profile.test.ts",
+    "test:integration:postgres": "vitest run --no-file-parallelism tests/integration/postgres-account.test.ts tests/integration/postgres-oidc-adapter.test.ts tests/integration/postgres-app-icon.test.ts tests/integration/postgres-app-updates.test.ts tests/integration/postgres-app-verification.test.ts tests/integration/postgres-developer-access.test.ts tests/integration/postgres-identity-profile.test.ts tests/integration/postgres-open-registration.test.ts",
     "test:integration:redis": "vitest run tests/integration/redis-oidc-adapter.test.ts tests/integration/redis-verification-store.test.ts tests/integration/redis-skin-verification-store.test.ts tests/integration/redis-developer-session.test.ts tests/integration/redis-mojang-cache.test.ts tests/integration/redis-rate-limit.test.ts",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
@@ -76,18 +76,18 @@
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/debug": "4.1.13",
-    "@types/node": "24.19.2",
+    "@types/node": "26.6.6",
     "@types/oidc-provider": "9.16.1",
     "@types/pg": "8.23.1",
-    "@vitest/coverage-v8": "5.1.0",
-    "eslint": "10.15.0",
-    "globals": "17.14.0",
+    "@vitest/coverage-v8": "5.1.2",
+    "eslint": "10.17.0",
+    "globals": "17.15.1",
     "openapi-types": "12.1.3",
-    "prettier": "3.10.1",
-    "tsx": "4.23.15",
+    "prettier": "3.10.3",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.72.2",
-    "vitest": "5.1.0"
+    "typescript-eslint": "8.77.0",
+    "vitest": "5.1.2"
   },
   "allowScripts": {
     "argon2@0.45.2": true,

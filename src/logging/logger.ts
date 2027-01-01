@@ -1,6 +1,19 @@
 import pino, { type DestinationStream, type Logger } from 'pino';
 
 const REDACTED = '[REDACTED]';
+const CREDENTIAL_HEADERS = [
+  'authorization',
+  'cookie',
+  'dpop',
+  'proxy-authorization',
+  'set-cookie',
+  'x-csrf-token',
+];
+// Libraries log whole header objects inside objects of their own, such as the multipart
+// parser with `busboyOptions.headers`.
+const HEADER_PATHS = ['', '*.', '*.*.'].flatMap((parent): string[] =>
+  CREDENTIAL_HEADERS.map((name): string => `${parent}headers["${name}"]`),
+);
 
 export function createLogger(level: string, destination?: DestinationStream): Logger {
   const options = {
@@ -11,6 +24,7 @@ export function createLogger(level: string, destination?: DestinationStream): Lo
     redact: {
       censor: REDACTED,
       paths: [
+        ...HEADER_PATHS,
         '*.accessToken',
         '*.access_token',
         '*.authorizationCode',
@@ -27,6 +41,8 @@ export function createLogger(level: string, destination?: DestinationStream): Lo
         '*.minecraftAccessToken',
         '*.microsoftAccessToken',
         '*.password',
+        // Node attaches the raw request, cookies included, to HTTP parser errors.
+        '*.rawPacket',
         '*.refreshToken',
         '*.refresh_token',
         '*.RpsTicket',
@@ -51,21 +67,16 @@ export function createLogger(level: string, destination?: DestinationStream): Lo
         'code',
         'codeVerifier',
         'cookie',
-        'headers.authorization',
-        'headers.cookie',
-        'headers.x-csrf-token',
         'idToken',
         'id_token',
         'minecraftAccessToken',
         'microsoftAccessToken',
         'password',
         'query',
+        'rawPacket',
         'refreshToken',
         'refresh_token',
         'RpsTicket',
-        'req.headers.authorization',
-        'req.headers.cookie',
-        'req.headers.x-csrf-token',
         'req.body',
         'req.query',
         'req.url',
