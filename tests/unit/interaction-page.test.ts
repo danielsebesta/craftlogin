@@ -113,7 +113,7 @@ describe('what the application receives', (): void => {
       expect(list).toBeLessThan(positionOf(page, 'action="/interaction/interaction-id/complete"'));
       // Visible, not behind the line that says what the application never receives.
       expect(page.replaceAll(/<details[\s\S]*?<\/details>/gu, '')).toContain('signin-receives');
-      // The granting button comes before Cancel, so it is first for the keyboard and on phones.
+      // The granting button comes before Cancel, so it is first for the keyboard.
       expect(button).toBeLessThan(positionOf(page, 'action="/interaction/interaction-id/abort"'));
     },
   );
@@ -126,24 +126,23 @@ describe('what the application receives', (): void => {
     expect(page).not.toContain('/complete');
   });
 
-  // Measured in Chromium and Firefox at 390x844 and 1440x900, in 19 scripts and with return hosts
-  // of up to 30 characters: an unverified application keeps Continue on the screen, also after a
-  // wrong code, only with the smaller heading and without its name in the second one.
-  it('gives a name that needs a second line on a phone the smaller heading', (): void => {
+  // Measured in Chromium and Firefox at 390x844 and 1440x900, in 18 scripts and with a return host
+  // on two lines: an unverified application keeps Continue on the screen, also after a wrong code,
+  // with up to 100 letters in the smaller heading and not in the second one, or with a full-size
+  // heading whose wide letters fill two lines.
+  it('gives a name that is too long for one line on a phone the smaller heading', (): void => {
     for (const [appName, long] of [
       ['Kingdom Network', false],
-      ['Community Market', true],
+      ['Community Market', false],
       ['Example Community Forum', true],
       ['Community Management Dashboard', true],
-      // Wide letters fill the line sooner, and narrow ones later.
-      ['A'.repeat(14), false],
-      ['A'.repeat(15), true],
-      ['Fjord Trails Wiki', false],
-      ['\u6211\u7684\u4e16\u754c\u4e2d\u6587\u751f\u5b58\u670d\u52a1', false],
+      ['A'.repeat(18), false],
+      ['A'.repeat(19), true],
+      // A square letter counts as two.
+      ['\u6211\u7684\u4e16\u754c\u4e2d\u6587\u751f\u5b58\u670d', false],
       ['\u6211\u7684\u4e16\u754c\u4e2d\u6587\u751f\u5b58\u670d\u52a1\u5668\u8bba\u575b', true],
       ['\u30de\u30a4\u30f3\u30af\u30e9\u30d5\u30c8\u30b5\u30fc\u30d0\u30fc\u3067\u3059', true],
       ['\ub9c8\uc778\ud06c\ub798\ud504\ud2b8 \uc11c\ubc84 \ud3ec\ub7fc\uc9c0\ub3c4', true],
-      ['MMMM WWWW MMMM', true],
       // Accents take no place of their own.
       ['Ti\u1ebfng Vi\u1ec7t Craft'.normalize('NFD'), false],
       ['A'.repeat(100), true],
@@ -163,11 +162,11 @@ describe('what the application receives', (): void => {
     }
     expect(signInSurfaceStyles).toMatch(/\.signin-name-long \{\s*font-size: var\(--t-lg\);/u);
     expect(signInSurfaceStyles).toMatch(
-      /@media \(max-height: 60rem\) \{\s*\.consent-card \{\s*gap: var\(--s4\);/u,
+      /@media \(max-height: 60rem\) \{\s*\.signin-card \{\s*gap: var\(--s4\);/u,
     );
     // The host needs a second line of its own on a phone.
     expect(signInSurfaceStyles).toMatch(
-      /@media \(max-width: 40rem\) \{[\s\S]*\.consent-card:has\(\.signin-head\) \{\s*gap: var\(--s3\);/u,
+      /@media \(max-width: 40rem\) \{[\s\S]*\.signin-card \{\s*gap: var\(--s3\);/u,
     );
   });
 
@@ -311,16 +310,12 @@ describe('login step', (): void => {
     expect(renderInteractionPage(allMethods).match(/minutes/gu)).toHaveLength(1);
   });
 
-  it('announces no plus or minus with the methods and disclosures', (): void => {
-    const signs = [
-      ...signInSurfaceStyles.matchAll(/content: "(?:\+|\\2212)"([^;]*);\s*([^;}]*)/gu),
-    ];
+  it('draws the state of methods and disclosures without text to announce', (): void => {
+    const contents = [...signInSurfaceStyles.matchAll(/content: ([^;]*);/gu)];
 
-    // The plain value stays first for browsers that do not know the alternative text.
-    expect(signs.filter(([, alternative]) => alternative === '')).toHaveLength(4);
-    for (const [rule, alternative, next] of signs) {
-      if (alternative === '') expect(next, rule).toMatch(/^content: "(?:\+|\\2212)" \/ ""$/u);
-    }
+    expect(signInSurfaceStyles).toContain('.signin-details[open] summary::before,');
+    expect(signInSurfaceStyles).toContain('.method-item:has(input:checked) .method-option::after');
+    expect(new Set(contents.map(([, value]) => value))).toEqual(new Set(['""']));
   });
 
   it('offers a new address and a manual check as plain links to the same page', (): void => {

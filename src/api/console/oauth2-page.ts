@@ -7,6 +7,7 @@ import { copyableClientIdFact, renderFacts } from './facts.js';
 import { renderRedirectUrisField } from './fields.js';
 import { csrfField } from './markup.js';
 import { renderNotice, reviewLossOf, type ShownNotice } from './notices.js';
+import { renderPanel, renderPanelFoot, renderPanelNote, renderSetting } from './panel.js';
 import { applicationPath } from './paths.js';
 import { renderConsolePage, type ConsoleViewer } from './shell.js';
 
@@ -22,14 +23,9 @@ export function renderOAuth2Page(input: OAuth2PageInput): string {
   const { app, viewer } = input;
   const strings = english.developer.oauth2;
   const lost = reviewLossOf(app);
-  const warning =
-    lost === undefined
-      ? ''
-      : `
-            <p class="console-warning">${escapeHtml(english.developer.app.reviewWarning[lost])}</p>`;
   const secret =
     app.clientType === 'confidential'
-      ? `<div class="console-copy"><span>${escapeHtml(strings.secretHidden)}</span><a class="button button-secondary" href="${applicationPath(app.id, 'secret')}">${escapeHtml(strings.secretResetAction)}</a></div>`
+      ? `<div class="console-control"><span>${escapeHtml(strings.secretHidden)}</span><a class="button button-secondary" href="${applicationPath(app.id, 'secret')}">${escapeHtml(strings.secretResetAction)}</a></div>`
       : escapeHtml(strings.secretNone);
   const facts = [
     copyableClientIdFact(app),
@@ -41,36 +37,43 @@ export function renderOAuth2Page(input: OAuth2PageInput): string {
     { label: english.developer.app.statusLabel, value: renderAppStatus(app) },
   ];
   const skin = strings.skin;
-  return renderConsolePage({
-    content: `${renderTitleRow({ heading: strings.heading, lead: strings.lead })}
-        ${renderNotice(input.notice)}
-        <section class="console-section" aria-labelledby="credentials-heading">
-          <h2 id="credentials-heading">${escapeHtml(strings.credentialsHeading)}</h2>
-          ${renderFacts(facts)}
-        </section>
-        <section class="console-section" aria-labelledby="redirects-heading">
-          <h2 id="redirects-heading">${escapeHtml(english.developer.app.redirectLabel)}</h2>
-          <p>${escapeHtml(strings.redirectsLead)}</p>
-          <form class="console-form" action="${applicationPath(app.id, 'redirects')}" method="post">
+  const redirects = `<form action="${applicationPath(app.id, 'redirects')}" method="post">
             ${csrfField(viewer)}
+            <div class="console-panel-body">
             ${renderRedirectUrisField({
               ...(input.rejected === undefined ? {} : { error: input.rejected.error, focus: true }),
               label: strings.redirectsLabel,
               value: input.rejected?.redirectUris ?? app.redirectUris.join('\n'),
-            })}${warning}
-            <div class="button-row">
-              <button class="button" type="submit">${escapeHtml(strings.redirectsSaveAction)}</button>
+            })}
             </div>
-          </form>
-        </section>
-        <section class="console-section" aria-labelledby="methods-heading">
-          <h2 id="methods-heading">${escapeHtml(strings.methodsHeading)}</h2>
-          <p>${escapeHtml(strings.methodsLead)}</p>
-          <div class="console-copy">
+            ${renderPanelFoot(
+              `<button class="button" type="submit">${escapeHtml(strings.redirectsSaveAction)}</button>`,
+              lost === undefined ? '' : renderPanelNote(english.developer.app.reviewWarning[lost]),
+            )}
+          </form>`;
+  return renderConsolePage({
+    content: `${renderTitleRow({ heading: strings.heading, lead: strings.lead })}
+        ${renderNotice(input.notice)}
+        ${renderPanel({
+          content: renderFacts(facts),
+          heading: strings.credentialsHeading,
+          headingId: 'credentials-heading',
+        })}
+        ${renderPanel({
+          content: redirects,
+          heading: english.developer.app.redirectLabel,
+          headingId: 'redirects-heading',
+          lead: strings.redirectsLead,
+        })}
+        ${renderSetting({
+          control: `<div class="console-control">
             <span>${escapeHtml(app.skinVerificationEnabled ? skin.on : skin.off)}</span>
             <a class="button button-secondary" href="${applicationPath(app.id, 'skin-verification')}">${escapeHtml(app.skinVerificationEnabled ? skin.disableAction : skin.enableAction)}</a>
-          </div>
-        </section>`,
+          </div>`,
+          heading: strings.methodsHeading,
+          headingId: 'methods-heading',
+          lead: strings.methodsLead,
+        })}`,
     copyButtons: true,
     location: { app, section: 'oauth2' },
     title: strings.heading,

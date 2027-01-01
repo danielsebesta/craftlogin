@@ -1,3 +1,4 @@
+import { loadImage } from '@napi-rs/canvas';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { Writable } from 'node:stream';
 
@@ -34,6 +35,7 @@ import {
 } from '../../src/api/rate-limit.js';
 import { createApiServer } from '../../src/api/server.js';
 import { THEME_COLOR } from '../../src/api/ui/document.js';
+import { pictureRoute, SCENE_PICTURES } from '../../src/api/ui/backdrop.js';
 import { FONT_FILES, fontRoute } from '../../src/api/ui/fonts.js';
 import type {
   OAuthInteractionAbortion,
@@ -275,8 +277,8 @@ describe('CraftLogin API server', (): void => {
     expect(response.headers['content-security-policy']).toContain("manifest-src 'self'");
     expect(response.headers['content-security-policy']).toContain("script-src 'self'");
     expect(response.headers['cache-control']).toBe('public, max-age=300');
-    expect(response.body).toContain('<body class="page-backdrop">');
-    expect(response.body).toContain('<main id="main" class="container">');
+    expect(response.body).toContain('<body>');
+    expect(response.body).toContain('<main id="main" class="landing">');
     expect(response.body).toContain(
       '<h1 id="hero-heading">Let your players log\u00a0in with Minecraft</h1>',
     );
@@ -333,58 +335,39 @@ describe('CraftLogin API server', (): void => {
     expect(stylesheet.headers['content-type']).toContain('text/css');
     expect(stylesheet.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
     expect(stylesheet.body).toContain('@font-face');
-    expect(stylesheet.body).toContain('font-family: "CraftLogin Sans"');
+    expect(stylesheet.body).toContain('font-family: "Geist"');
     expect(stylesheet.body).toContain(':focus-visible');
 
     const font = await server.inject({
       method: 'GET',
-      url: fontRoute(FONT_FILES.sans),
+      url: fontRoute(FONT_FILES.text),
     });
     expect(font.statusCode).toBe(200);
     expect(font.headers['content-type']).toContain('font/woff2');
     expect(font.headers['cache-control']).toBe('public, max-age=31536000, immutable');
     expect(font.rawPayload.subarray(0, 4).toString('ascii')).toBe('wOF2');
 
-    const codeFont = await server.inject({ method: 'GET', url: fontRoute(FONT_FILES.mono) });
+    const codeFont = await server.inject({ method: 'GET', url: fontRoute(FONT_FILES.code) });
     expect(codeFont.statusCode).toBe(200);
     expect(codeFont.headers['cache-control']).toBe('public, max-age=31536000, immutable');
-    expect(stylesheet.body).toContain(`url("${fontRoute(FONT_FILES.mono)}")`);
+    expect(stylesheet.body).toContain(`url("${fontRoute(FONT_FILES.code)}")`);
 
     const fontLicense = await server.inject({ method: 'GET', url: '/assets/fonts/OFL.txt' });
     expect(fontLicense.statusCode).toBe(200);
     expect(fontLicense.body).toContain('SIL OPEN FONT LICENSE Version 1.1');
 
-    const gridFade = await server.inject({ method: 'GET', url: '/assets/grid-fade.svg' });
-    expect(gridFade.statusCode).toBe(200);
-    expect(gridFade.headers['content-type']).toContain('image/svg+xml');
-    expect(gridFade.headers['cache-control']).toBe('public, max-age=31536000, immutable');
-    expect(gridFade.body).toContain('<svg');
+    const textLicense = await server.inject({ method: 'GET', url: '/assets/fonts/Geist-OFL.txt' });
+    expect(textLicense.statusCode).toBe(200);
+    expect(textLicense.body).toContain('The Geist Project Authors');
 
-    // The glow grid must never place the same fill on orthogonally adjacent cells.
-    const gridCells = new Map<number, Map<number, string>>();
-    const cellSizes = new Set<number>();
-    for (const rect of gridFade.body.matchAll(
-      /<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)" fill="(#[0-9a-f]+)"/g,
-    )) {
-      const x = Number(rect[1]);
-      const y = Number(rect[2]);
-      const cellW = Number(rect[3]);
-      const cellH = Number(rect[4]);
-      const fill = rect[5];
-      if (Number.isNaN(x) || Number.isNaN(y) || !(cellW > 0) || !(cellH > 0) || fill === undefined)
-        continue;
-      cellSizes.add(cellW);
-      const column = gridCells.get(x / cellW) ?? new Map<number, string>();
-      column.set(y / cellH, fill);
-      gridCells.set(x / cellW, column);
-    }
-    expect(cellSizes.size).toBe(1);
-    expect(gridCells.size).toBeGreaterThan(0);
-    for (const [col, column] of gridCells) {
-      for (const [row, fill] of column) {
-        expect(gridCells.get(col + 1)?.get(row)).not.toBe(fill);
-        expect(gridCells.get(col)?.get(row + 1)).not.toBe(fill);
-      }
+    for (const { file } of SCENE_PICTURES) {
+      const picture = await server.inject({ method: 'GET', url: pictureRoute(file) });
+      expect(picture.statusCode).toBe(200);
+      expect(picture.headers['content-type']).toBe(
+        file.endsWith('.webp') ? 'image/webp' : 'image/png',
+      );
+      expect(picture.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+      expect((await loadImage(picture.rawPayload)).width).toBeGreaterThan(0);
     }
 
     const faviconSvg = await server.inject({ method: 'GET', url: '/favicon.svg' });
@@ -1522,7 +1505,7 @@ describe('CraftLogin API server', (): void => {
       url: '/assets/docs.css',
     });
     expect(documentationTheme.statusCode).toBe(200);
-    expect(documentationTheme.body).toContain('font-family: "CraftLogin Sans"');
+    expect(documentationTheme.body).toContain('font-family: "Geist"');
     expect(documentationTheme.body).toContain('.docs-section');
     expect((await development.inject({ method: 'GET', url: '/docs/swagger/' })).statusCode).toBe(
       200,
@@ -1555,7 +1538,7 @@ describe('CraftLogin API server', (): void => {
 
     const legalTheme = await production.inject({ method: 'GET', url: '/assets/legal.css' });
     expect(legalTheme.statusCode).toBe(200);
-    expect(legalTheme.body).toContain('font-family: "CraftLogin Sans"');
+    expect(legalTheme.body).toContain('font-family: "Geist"');
     expect(legalTheme.body).toContain('.legal-page');
   });
 

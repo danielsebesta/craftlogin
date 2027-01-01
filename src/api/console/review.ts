@@ -4,6 +4,7 @@ import { escapeHtml } from '../html.js';
 import { clientIdFact, ownerFact, redirectUrisFact, renderFacts } from './facts.js';
 import { csrfField, revisionField } from './markup.js';
 import type { ReviewOrigin } from './notices.js';
+import { renderPanelFoot } from './panel.js';
 import { administeredApplicationPath } from './paths.js';
 import type { ConsoleViewer } from './shell.js';
 
@@ -44,12 +45,12 @@ export function renderReviewForm(
     `<button class="${className}" type="submit" name="decision" value="${decision}">${escapeHtml(label)}<span class="visually-hidden"> <bdi>${escapeHtml(app.name)}</bdi></span></button>`;
   const reject = requested
     ? `
-            ${button('reject', rejectStyle, strings.rejectAction)}`
+              ${button('reject', rejectStyle, strings.rejectAction)}`
     : '';
-  return `<form class="button-row" action="${administeredApplicationPath(app.id, 'verification')}" method="post">
+  return `<form action="${administeredApplicationPath(app.id, 'verification')}" method="post">
             ${csrfField(viewer)}
             ${revisionField(app)}
             <input type="hidden" name="origin" value="${origin}">
-            ${button('approve', approveStyle, requested ? strings.approveAction : strings.verifyAction)}${reject}
+            ${renderPanelFoot(`${button('approve', approveStyle, requested ? strings.approveAction : strings.verifyAction)}${reject}`)}
           </form>`;
 }

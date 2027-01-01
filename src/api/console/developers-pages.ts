@@ -4,12 +4,12 @@ import type { Page } from '../../developers/paging.js';
 import { english } from '../../locales/en.js';
 import { escapeHtml } from '../html.js';
 import { renderDate } from '../ui/dates.js';
-import { renderRowMeta } from '../ui/row-meta.js';
 import { renderTitleRow } from '../ui/title-row.js';
 import { renderVerificationBadge } from '../ui/verification-badge.js';
 import { renderFacts } from './facts.js';
 import { csrfField, renderEmptyState, renderFace } from './markup.js';
-import { renderNotice, type ShownNotice } from './notices.js';
+import { renderNotice, renderReminder, type ShownNotice } from './notices.js';
+import { renderSetting } from './panel.js';
 import { ALL_APPLICATIONS_PATH, developerPath, DEVELOPERS_PATH, searchPath } from './paths.js';
 import {
   BLOCKED_FILTER,
@@ -34,6 +34,7 @@ export function renderDevelopersPage(input: DevelopersPageInput): string {
   const { developers, query } = input;
   return renderConsolePage({
     content: `${renderTitleRow({ heading: strings.heading, lead: strings.lead })}
+        <div class="card console-panel">
         ${renderSearchForm({
           action: DEVELOPERS_PATH,
           hint: strings.searchHint,
@@ -47,7 +48,8 @@ export function renderDevelopersPage(input: DevelopersPageInput): string {
             filter: input.blockedOnly ? BLOCKED_FILTER : '',
             page: page.toString(),
           }),
-        )}`,
+        )}
+        </div>`,
     location: { section: 'developers' },
     title: strings.heading,
     viewer: input.viewer,
@@ -69,9 +71,9 @@ function renderDeveloperList(input: DevelopersPageInput): string {
     return renderRows(input);
   }
   if (input.unregistered === undefined) {
-    return renderEmptyState(strings.empty);
+    return renderEmptyState('users', strings.empty);
   }
-  return `<ul class="row-list">
+  return `<ul class="row-list console-columns">
           <li>
             ${renderFace(input.unregistered.uuid)}
             ${renderIdentity(input.unregistered, strings.unregistered)}
@@ -80,7 +82,7 @@ function renderDeveloperList(input: DevelopersPageInput): string {
 }
 
 function renderRows(input: DevelopersPageInput): string {
-  return `<ul class="row-list">
+  return `<ul class="row-list console-columns">
 ${input.developers.items.map((developer): string => renderRow(developer, input.ownerUuid)).join('\n')}
         </ul>`;
 }
@@ -93,7 +95,7 @@ function renderRow(developer: DeveloperListEntry, ownerUuid: string | undefined)
               english.developer.developers.appCount(developer.appCount),
               developer.verified ? renderDeveloperBadge() : '',
             )}
-            <span class="app-status">${escapeHtml(roleLabel(developer, ownerUuid))}</span>
+            <span class="app-status${developer.blockedAt === undefined ? '' : ' app-status-danger'}">${escapeHtml(roleLabel(developer, ownerUuid))}</span>
           </li>`;
 }
 
@@ -102,11 +104,14 @@ function renderIdentity(player: ResolvedDeveloper, fact: string, badge = ''): st
   const { username, uuid } = player;
   return `<div class="row-list-text">
               <p class="row-list-title"><a href="${developerPath(uuid)}">${escapeHtml(username ?? uuid)}</a>${badge}</p>
-              ${renderRowMeta([
-                ...(username === undefined ? [] : [`<code>${escapeHtml(uuid)}</code>`]),
-                escapeHtml(fact),
-              ])}
-            </div>`;
+${
+  username === undefined
+    ? ''
+    : `
+              <p class="row-list-meta"><code>${escapeHtml(uuid)}</code></p>`
+}
+            </div>
+            <span class="row-list-meta">${escapeHtml(fact)}</span>`;
 }
 
 export interface DeveloperPageInput {
@@ -146,7 +151,9 @@ export function renderDeveloperPage(input: DeveloperPageInput): string {
           <h1>${escapeHtml(heading)}</h1>${developer?.verified === true ? renderDeveloperBadge() : ''}
         </header>
         ${renderNotice(input.notice)}
-        ${renderFacts(facts)}
+        <div class="card console-panel">
+          ${renderFacts(facts)}
+        </div>
         ${renderControls(input)}`,
     location: { section: 'developers' },
     title: heading,
@@ -158,23 +165,22 @@ function renderControls(input: DeveloperPageInput): string {
   const { developer, uuid, viewer } = input;
   const strings = english.developer.developers;
   if (isOwner(uuid, input.ownerUuid)) {
-    return `<p>${escapeHtml(strings.ownerLead)}</p>`;
+    return renderReminder(strings.ownerLead);
   }
   if (developer?.blockedAt !== undefined) {
-    return `<section class="console-section" aria-labelledby="block-heading">
-          <h2 id="block-heading">${escapeHtml(strings.blockedHeading)}</h2>
-          <p>${escapeHtml(strings.blockedLead)}</p>
-          <form class="button-row" action="${developerPath(uuid, 'unblock')}" method="post">
+    return renderSetting({
+      control: `<form action="${developerPath(uuid, 'unblock')}" method="post">
             ${csrfField(viewer)}
             <button class="button" type="submit">${escapeHtml(strings.unblockAction)}</button>
-          </form>
-        </section>`;
+          </form>`,
+      heading: strings.blockedHeading,
+      headingId: 'block-heading',
+      lead: strings.blockedLead,
+    });
   }
   const role = developer?.role ?? 'developer';
-  return `<section class="console-section" aria-labelledby="role-heading">
-          <h2 id="role-heading">${escapeHtml(strings.roleLabel)}</h2>
-          <p>${escapeHtml(developer === undefined ? strings.unregisteredLead : strings.roleLead)}</p>
-          <form class="console-role" action="${developerPath(uuid, 'role')}" method="post">
+  return `${renderSetting({
+    control: `<form class="console-control" action="${developerPath(uuid, 'role')}" method="post">
             ${csrfField(viewer)}
             <label class="visually-hidden" for="developer-role">${escapeHtml(strings.roleLabel)}</label>
             <select id="developer-role" name="role">
@@ -182,28 +188,32 @@ function renderControls(input: DeveloperPageInput): string {
               <option value="admin"${role === 'admin' ? ' selected' : ''}>${escapeHtml(strings.adminRole)}</option>
             </select>
             <button class="button button-secondary" type="submit">${escapeHtml(strings.roleSaveAction)}</button>
-          </form>
-        </section>
-        ${developer === undefined ? '' : renderLabelSection(developer, viewer)}
-        <section class="console-section console-danger" aria-labelledby="block-heading">
-          <h2 id="block-heading">${escapeHtml(strings.blockAction)}</h2>
-          <p>${escapeHtml(strings.blockLead)}</p>
-          <div class="button-row">
-            <a class="button button-danger" href="${developerPath(uuid, 'block')}">${escapeHtml(strings.blockAction)}</a>
-          </div>
-        </section>`;
+          </form>`,
+    heading: strings.roleLabel,
+    headingId: 'role-heading',
+    lead: developer === undefined ? strings.unregisteredLead : strings.roleLead,
+  })}
+        ${developer === undefined ? '' : renderLabelSetting(developer, viewer)}
+        ${renderSetting({
+          control: `<a class="button button-danger" href="${developerPath(uuid, 'block')}">${escapeHtml(strings.blockAction)}</a>`,
+          danger: true,
+          heading: strings.blockAction,
+          headingId: 'block-heading',
+          lead: strings.blockLead,
+        })}`;
 }
 
-function renderLabelSection(developer: DeveloperListEntry, viewer: ConsoleViewer): string {
+function renderLabelSetting(developer: DeveloperListEntry, viewer: ConsoleViewer): string {
   const strings = english.developer.developers;
-  return `<section class="console-section" aria-labelledby="label-heading">
-          <h2 id="label-heading">${escapeHtml(strings.verifiedBadge)}</h2>
-          <p>${escapeHtml(strings.labelLead)}</p>
-          <form class="button-row" action="${developerPath(developer.uuid, 'verification')}" method="post">
+  return renderSetting({
+    control: `<form action="${developerPath(developer.uuid, 'verification')}" method="post">
             ${csrfField(viewer)}
             <button class="button button-secondary" type="submit" name="decision" value="${developer.verified ? 'revoke' : 'verify'}">${escapeHtml(developer.verified ? strings.labelRemoveAction : strings.labelAddAction)}</button>
-          </form>
-        </section>`;
+          </form>`,
+    heading: strings.verifiedBadge,
+    headingId: 'label-heading',
+    lead: strings.labelLead,
+  });
 }
 
 function renderDeveloperBadge(): string {

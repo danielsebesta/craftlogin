@@ -99,7 +99,7 @@ html {
 
 .docs-topics dt {
   margin-bottom: var(--s1);
-  font-weight: 700;
+  font-weight: var(--weight-strong);
 }
 
 .security-list {
@@ -152,7 +152,7 @@ html {
   }
 
   .docs-endpoints tbody tr + tr {
-    border-top: 1px solid var(--line);
+    border-top: 2px solid var(--line);
   }
 
   .docs-endpoints tbody :where(th, td) {

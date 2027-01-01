@@ -20,7 +20,7 @@ export function renderSessionsPage(input: SessionsPageInput): string {
   return renderConsolePage({
     content: `${renderTitleRow({ heading: strings.heading, lead: strings.lead })}
         ${renderNotice(input.notice)}
-        <ul class="row-list">
+        <ul class="card row-list console-rows">
 ${input.sessions.map((session): string => renderSession(session, input.viewer)).join('\n')}
         </ul>`,
     location: { section: 'sessions' },

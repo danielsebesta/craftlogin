@@ -7,7 +7,6 @@ import type { Page } from '../../developers/paging.js';
 import { english } from '../../locales/en.js';
 import { escapeHtml } from '../html.js';
 import { renderDate } from '../ui/dates.js';
-import { renderRowMeta } from '../ui/row-meta.js';
 import { renderTitleRow } from '../ui/title-row.js';
 import { isFirstPartyApp, renderApplicationTile, renderAppStatus } from './app-view.js';
 import { renderEmptyState } from './markup.js';
@@ -29,7 +28,7 @@ export function renderReviewQueuePage(input: ReviewQueuePageInput): string {
   const { apps, total } = input.pending;
   const list =
     apps.length === 0
-      ? renderEmptyState(strings.empty)
+      ? renderEmptyState('shield', strings.empty)
       : `<ul class="console-queue">
 ${apps.map((app): string => renderRequest(app, input)).join('\n')}
         </ul>`;
@@ -79,14 +78,15 @@ export function renderAllApplicationsPage(input: AllApplicationsPageInput): stri
   const { apps, query } = input;
   const list =
     apps.items.length === 0
-      ? renderEmptyState(strings.empty)
-      : `<p class="field-hint">${escapeHtml(strings.count(apps.total))}</p>
-        <ul class="row-list">
+      ? renderEmptyState('briefcase', strings.empty)
+      : `<p class="console-filter"><span>${escapeHtml(strings.count(apps.total))}</span></p>
+        <ul class="row-list console-columns console-columns-wide">
 ${apps.items.map((app): string => renderRow(app, ownerNameOf(app, input.playerNames))).join('\n')}
         </ul>`;
   return renderConsolePage({
     content: `${renderTitleRow({ heading: strings.heading, lead: strings.lead })}
         ${renderNotice(input.notice)}
+        <div class="card console-panel">
         ${renderSearchForm({
           action: ALL_APPLICATIONS_PATH,
           hint: strings.searchHint,
@@ -97,7 +97,8 @@ ${apps.items.map((app): string => renderRow(app, ownerNameOf(app, input.playerNa
         ${list}
         ${renderPagination(apps, (page): string =>
           searchPath(ALL_APPLICATIONS_PATH, { page: page.toString(), q: query }),
-        )}`,
+        )}
+        </div>`,
     location: { section: 'all-applications' },
     title: strings.heading,
     viewer: input.viewer,
@@ -117,8 +118,9 @@ function renderRow(app: ManagedApp, ownerName: string | undefined): string {
             ${renderApplicationTile(app, true)}
             <div class="row-list-text">
               <p class="row-list-title">${name}</p>
-              ${renderRowMeta([escapeHtml(owner), `<code>${escapeHtml(app.clientId)}</code>`])}
+              <p class="row-list-meta">${escapeHtml(owner)}</p>
             </div>
+            <code class="row-list-meta">${escapeHtml(app.clientId)}</code>
             ${status}
           </li>`;
 }

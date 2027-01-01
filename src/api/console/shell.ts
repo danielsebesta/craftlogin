@@ -3,7 +3,7 @@ import type { DeveloperRole } from '../../developers/developer-repository.js';
 import { english } from '../../locales/en.js';
 import { escapeHtml } from '../html.js';
 import { renderPageDocument } from '../ui/document.js';
-import { renderIcon } from '../ui/icons.js';
+import { renderIcon, type IconName } from '../ui/icons.js';
 import { renderSideNav, type SideNavGroup, type SideNavItem } from '../ui/side-nav.js';
 import { renderApplicationTile } from './app-view.js';
 import { csrfField, renderFace } from './markup.js';
@@ -79,7 +79,8 @@ export function renderConsolePage(page: ConsolePage): string {
 
 function renderIdentity(viewer: ConsoleViewer): string {
   const strings = english.developer.navigation;
-  return `        <div class="console-identity">
+  return `        <a class="console-name" href="${APPLICATIONS_PATH}">${escapeHtml(strings.console)}</a>
+        <div class="console-identity">
           <span class="console-player">${renderFace(viewer.uuid)}<span class="visually-hidden">${escapeHtml(strings.signedInAs)}</span><span class="console-player-name" title="${escapeHtml(viewer.username)}">${escapeHtml(viewer.username)}</span></span>
           <form action="/developers/logout" method="post">
             ${csrfField(viewer)}
@@ -93,16 +94,22 @@ function consoleNavigation(
   viewer: ConsoleViewer,
 ): readonly SideNavGroup[] {
   const strings = english.developer.navigation;
-  const item = (section: ConsoleSection, href: string, label: string): SideNavItem => ({
+  const item = (
+    section: ConsoleSection,
+    href: string,
+    icon: IconName,
+    label: string,
+  ): SideNavItem => ({
     current: section === current,
     href,
+    icon,
     label,
   });
   const own: SideNavGroup = {
     items: [
-      item('applications', APPLICATIONS_PATH, strings.applications),
-      item('sessions', SESSIONS_PATH, strings.sessions),
-      { href: '/docs/', label: strings.documentation },
+      item('applications', APPLICATIONS_PATH, 'briefcase', strings.applications),
+      item('sessions', SESSIONS_PATH, 'clock', strings.sessions),
+      { href: '/docs/', icon: 'bookOpen', label: strings.documentation },
     ],
   };
   if (viewer.role !== 'admin') {
@@ -114,11 +121,11 @@ function consoleNavigation(
       heading: strings.administration,
       items: [
         {
-          ...item('reviews', REVIEWS_PATH, strings.reviews),
+          ...item('reviews', REVIEWS_PATH, 'shield', strings.reviews),
           ...(viewer.pendingReviews === undefined ? {} : { count: viewer.pendingReviews }),
         },
-        item('all-applications', ALL_APPLICATIONS_PATH, strings.allApplications),
-        item('developers', DEVELOPERS_PATH, strings.developers),
+        item('all-applications', ALL_APPLICATIONS_PATH, 'server', strings.allApplications),
+        item('developers', DEVELOPERS_PATH, 'users', strings.developers),
       ],
     },
   ];
@@ -131,9 +138,10 @@ function applicationNavigation(
 ): readonly SideNavGroup[] {
   const strings = english.developer.navigation;
   const own = app.ownerUuid === viewer.uuid;
-  const item = (section: ApplicationSection, label: string): SideNavItem => ({
+  const item = (section: ApplicationSection, icon: IconName, label: string): SideNavItem => ({
     current: section === current,
     href: applicationPath(app.id, section === 'general' ? undefined : section),
+    icon,
     label,
   });
   return [
@@ -150,9 +158,9 @@ function applicationNavigation(
     {
       heading: app.name,
       items: [
-        item('general', strings.general),
-        item('oauth2', strings.oauth2),
-        item('verification', strings.verification),
+        item('general', 'info', strings.general),
+        item('oauth2', 'key', strings.oauth2),
+        item('verification', 'shield', strings.verification),
       ],
       tile: renderApplicationTile(app, true),
     },

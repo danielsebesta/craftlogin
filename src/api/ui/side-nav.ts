@@ -20,6 +20,57 @@ export interface SideNavGroup {
 }
 
 /**
+ * For pages whose header, sidebar and content are ruled off from each other. The links hang out
+ * to the left, so their icons start at the edge of the wordmark above them.
+ */
+export const sideRailStyles = `
+.page-header {
+  border-bottom: 2px solid var(--line);
+}
+
+@media (min-width: 58.01rem) {
+  .side-layout {
+    grid-template-columns: 15.5rem minmax(0, 1fr);
+    gap: 0;
+    padding-block: 0;
+  }
+
+  .side-nav {
+    top: 0;
+    max-height: 100vh;
+    padding: var(--s6) var(--s5) var(--s6) 0;
+    margin-left: calc(-1 * var(--s3));
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+
+  .side-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .side-nav a:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .side-layout > main {
+    padding: var(--s6) 0 var(--s8) var(--s7);
+    border-left: 2px solid var(--line);
+  }
+}
+
+.side-nav a[aria-current] .nav-icon {
+  color: var(--accent);
+}
+
+/* The row of links has no room for icons on phones. Only the way back is an icon alone. */
+@media (max-width: 40rem) {
+  .side-nav .nav-icon:not(.side-nav-back) {
+    display: none;
+  }
+}
+`;
+
+/**
  * Sidebar that turns into one scrollable row of links on small screens. Pass it to the page
  * document as `sideNav`: the layout around it is as high as the page, so the row can stick.
  */

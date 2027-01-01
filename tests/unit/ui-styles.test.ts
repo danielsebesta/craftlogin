@@ -376,19 +376,45 @@ const documentPages: readonly { readonly html: string; readonly name: string }[]
 ];
 
 describe('shared UI styles', (): void => {
-  it('keeps every page flat, dark, and focus visible', (): void => {
+  it('keeps every page flat, dark, and on the shared shapes', (): void => {
     for (const styles of pageStyles) {
       expect(styles).toContain('color-scheme: dark');
       expect(styles).toContain('@font-face');
-      expect(styles).toContain('font-family: "CraftLogin Sans"');
+      expect(styles).toContain('font-family: "Geist"');
       expect(styles).toContain(':focus-visible');
       expect(styles).not.toContain('box-shadow');
       expect(styles).not.toContain('clamp(');
       expect(styles).not.toContain('text-transform');
       expect(styles).not.toMatch(/https?:\/\//u);
-      for (const match of styles.matchAll(/border-radius:\s*([^;]+);/gu)) {
-        expect(match[1]?.trim()).toBe('0');
+      // Corners are stepped like the pixels of the game and never round.
+      expect(styles).not.toContain('border-radius');
+    }
+  });
+
+  it('draws every frame with the color of its border around the stepped corners', (): void => {
+    for (const styles of pageStyles) {
+      for (const [rule] of styles.matchAll(
+        /[^{}]+\{[^{}]*border: 2px solid var\(--edge\)[^{}]*\}/gu,
+      )) {
+        expect(rule).toContain('--edge:');
+        expect(rule).toContain('clip-path: var(--pixel-clip)');
+        // The shorthand would remove the bars that close the corners.
+        expect(rule).not.toMatch(/\n\s*background: /u);
       }
+    }
+    // The clip must not cut the focus ring away.
+    expect(uiBaseStyles).toMatch(
+      /:root :focus-visible:not\(\.visually-hidden\) \{\s*clip-path: none;/u,
+    );
+  });
+
+  it('moves pictures and fills only when motion is allowed', (): void => {
+    for (const styles of pageStyles) {
+      const still = styles.replaceAll(
+        /@media \(prefers-reduced-motion: no-preference\) \{[\s\S]*?\n\}/gu,
+        '',
+      );
+      expect(still).not.toMatch(/\n\s*animation:|@view-transition/u);
     }
   });
 
@@ -398,14 +424,14 @@ describe('shared UI styles', (): void => {
       expect(styles).not.toContain('overflow-x: clip');
     }
     // The shared backdrop belongs to the body, so it needs no escape from a centered column.
-    expect(uiBaseStyles).toMatch(
-      /\.page-backdrop::before \{\s*position: absolute;\s*inset: 0 0 auto;/u,
-    );
+    expect(uiBaseStyles).toMatch(/\.page-backdrop::before \{\s*position: absolute;\s*inset: 0;/u);
     expect(uiBaseStyles).not.toContain('50vw');
+    // On the body, a cut at the edge of the window would stop the page from scrolling.
+    expect(/\.page-backdrop \{[^}]*\}/u.exec(uiBaseStyles)?.[0]).not.toContain('overflow');
   });
 
   it('keeps the OpenAPI documentation on the shared tokens and family', (): void => {
-    expect(swaggerThemeStyles).toContain('font-family: "CraftLogin Sans"');
+    expect(swaggerThemeStyles).toContain('font-family: "Geist"');
     expect(swaggerThemeStyles).toContain('font-family: var(--font-mono)');
     // Swagger UI ships shadows; the theme may only remove them.
     expect(swaggerThemeStyles.replaceAll('box-shadow: none;', '')).not.toContain('box-shadow');
@@ -496,7 +522,9 @@ describe('shared UI styles', (): void => {
   });
 
   it('keeps tables framed and still', (): void => {
-    expect(uiControlStyles).toContain('border: 1px solid var(--line-strong)');
+    expect(uiControlStyles).toMatch(
+      /\.table \{[^}]*--edge: var\(--line-strong\);\s*border: 2px solid/u,
+    );
     expect(uiControlStyles).toContain('.table thead th');
     expect(uiControlStyles).not.toContain('tbody tr:hover');
   });
@@ -586,9 +614,9 @@ describe('page accessibility contract', (): void => {
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
       );
       expect(html, name).toMatch(/<link rel="stylesheet" href="\/assets\/[a-z]+\.css">/u);
-      // Reading and working pages stay plain. Only landing and the narrow pages get the tiles.
-      const tiled = name === 'landing' || html.includes('<body class="page-narrow');
-      expect(html.includes('page-backdrop'), name).toBe(tiled);
+      // Reading and working pages stay plain. Only the narrow pages stand in the void.
+      const narrow = html.includes('<body class="page-narrow');
+      expect(html.includes('page-backdrop'), name).toBe(narrow);
       expect(html, name).not.toContain('<style');
       expect(html, name).not.toMatch(/\sstyle\s*=/iu);
       expect(html, name).not.toMatch(/\son[a-z]+\s*=/iu);
@@ -604,7 +632,7 @@ describe('page accessibility contract', (): void => {
         '<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />',
       );
       expect(html, name).toContain('<link rel="manifest" href="/site.webmanifest" />');
-      expect(html, name).toContain('<meta name="theme-color" content="#0b0e0b">');
+      expect(html, name).toContain('<meta name="theme-color" content="#090c0e">');
     }
   });
 

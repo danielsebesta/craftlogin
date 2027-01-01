@@ -1,4 +1,6 @@
+import { islandStyles, pictureRoute, portalKeyframes, STARS_PICTURE } from './backdrop.js';
 import { fontFaceStyles } from './fonts.js';
+import { pixelDither, pixelFrame } from './pixel.js';
 import { uiTokenStyles } from './tokens.js';
 
 export const uiBaseStyles = `${fontFaceStyles}${uiTokenStyles}
@@ -24,7 +26,7 @@ html {
 
 ::-webkit-scrollbar-thumb {
   background: var(--line-strong);
-  border: 2px solid var(--bg);
+  border: 3px solid var(--bg);
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -67,8 +69,14 @@ ul {
 h1,
 h2,
 h3 {
+  font-family: var(--font-pixel);
+  font-weight: var(--weight-strong);
   line-height: 1.25;
   text-wrap: balance;
+}
+
+strong {
+  font-weight: var(--weight-strong);
 }
 
 h1 {
@@ -80,7 +88,7 @@ h2 {
 }
 
 h3 {
-  font-size: var(--t-base);
+  font-size: var(--t-lg);
 }
 
 p {
@@ -123,6 +131,11 @@ svg {
   flex: none;
   width: 1.5rem;
   height: 1.5rem;
+}
+
+/* In a list the icon is as high as the first line of text beside it. */
+.list-icon {
+  height: calc(1em * var(--leading-normal));
 }
 
 .icon-heading {
@@ -212,17 +225,30 @@ main {
   min-height: var(--control-height);
   padding-inline: var(--s3);
   color: var(--muted);
+  font-weight: var(--weight-medium);
   text-decoration: none;
+  clip-path: var(--pixel-clip);
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
+}
+
+.page-nav-link:hover,
+.page-nav-link[aria-current="page"] {
+  color: var(--text);
 }
 
 .page-nav-link:hover {
-  color: var(--text);
+  background: ${pixelDither('var(--surface-raised)')};
 }
 
 .page-nav-link[aria-current="page"] {
-  color: var(--text);
-  text-decoration: underline 2px var(--accent);
-  text-underline-offset: 0.5em;
+  background: var(--surface-raised);
+}
+
+.page-nav .button {
+  min-height: 2.5rem;
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
 }
 
 /* Collapsible navigation: the checkbox toggles without JavaScript. On wide
@@ -235,12 +261,13 @@ main {
   min-height: var(--control-height);
   padding: var(--s1) var(--s3);
   color: var(--text);
-  border: 2px solid var(--line-strong);
+  --edge: var(--line-strong);
+  ${pixelFrame}
   cursor: pointer;
 }
 
 .site-nav-button:hover {
-  background: var(--surface);
+  background-color: var(--surface);
 }
 
 .site-nav-button .site-nav-icon-close {
@@ -277,8 +304,8 @@ main {
     display: block;
   }
 
-  .site-nav-toggle ~ .page-nav .page-nav-link {
-    padding-inline: 0;
+  .site-nav-toggle ~ .page-nav .button {
+    min-height: var(--control-height);
   }
 }
 
@@ -291,7 +318,7 @@ main {
   max-width: calc(100% - var(--control-height) - 2 * var(--s4));
   min-height: var(--control-height);
   color: var(--text);
-  font-weight: 700;
+  font-weight: var(--weight-strong);
   text-decoration: none;
 }
 
@@ -307,9 +334,9 @@ main {
 
 .brand-wordmark-image {
   display: block;
-  width: min(100%, 15rem);
+  width: 11rem;
+  max-width: 100%;
   height: auto;
-  image-rendering: pixelated;
 }
 
 .page-narrow .page-header {
@@ -321,6 +348,7 @@ main {
 }
 
 .page-narrow .page-footer {
+  background: var(--bg);
   margin-top: auto;
   padding-block: var(--s4) var(--s6);
   text-align: center;
@@ -338,7 +366,7 @@ main {
 
 .page-footer {
   padding-block: var(--s5) var(--s6);
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
   color: var(--muted);
   font-size: var(--t-xs);
 }
@@ -364,7 +392,6 @@ main {
   display: block;
   width: auto;
   height: 1.25rem;
-  image-rendering: pixelated;
 }
 
 .footer-links {
@@ -405,8 +432,10 @@ main {
   color: var(--control-ink);
   text-decoration: none;
   background: var(--control);
-  border: 2px solid var(--control);
   transform: translateY(-200%);
+  clip-path: var(--pixel-clip);
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
 }
 
 .skip-link:focus {
@@ -425,8 +454,8 @@ main {
   clip-path: inset(50%);
 }
 
-/* Ambient tile glow behind the top of the landing page and the narrow pages. It belongs to
-   the body, so it keeps its height on a page whose content is short. */
+/* The void behind the narrow pages: stars everywhere, and beside the card the island. Both belong
+   to the body, so they keep their size on a page whose content is short. */
 .page-backdrop {
   position: relative;
   isolation: isolate;
@@ -434,20 +463,81 @@ main {
 
 .page-backdrop::before {
   position: absolute;
-  inset: 0 0 auto;
-  z-index: -1;
-  height: min(40rem, 100%);
+  inset: 0;
+  z-index: -2;
   content: "";
-  background: url("/assets/grid-fade.svg") top center / cover no-repeat;
-  opacity: 0.1;
-  mask-image: linear-gradient(to bottom, transparent, black 18%, black 50%, transparent);
+  background: url("${pictureRoute(STARS_PICTURE.file)}") 0 0 / 32rem 32rem;
+  image-rendering: pixelated;
   pointer-events: none;
 }
 
+.page-scene {
+  display: none;
+}
+
+/* The box cuts the island off at the window. On the body, the same rule would stop the scrolling. */
+@media (min-width: 72rem) {
+  .page-scene {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    display: block;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .page-island {
+    --voxel: 3.25px;
+    position: absolute;
+    top: 4rem;
+    left: calc(50% + 1rem);
+  }
+}
+${islandStyles('.page-island')}
+@media (prefers-reduced-motion: no-preference) {
+  /* A new page appears cell by cell. Browsers without this feature just show it. */
+  @view-transition {
+    navigation: auto;
+  }
+
+  ::view-transition-old(root) {
+    animation: none;
+  }
+
+  ::view-transition-new(root) {
+    mask-size: 16px 16px;
+    animation: page-appear 0.24s steps(1);
+  }
+}
+
+@keyframes page-appear {
+  0% {
+    mask-image: conic-gradient(black 25%, transparent 0);
+  }
+
+  33% {
+    mask-image: conic-gradient(black 25%, transparent 0 50%, black 0 75%, transparent 0);
+  }
+
+  66% {
+    mask-image: conic-gradient(transparent 25%, black 0);
+  }
+
+  100% {
+    mask-image: none;
+  }
+}
+${portalKeyframes}
 @media (forced-colors: active) {
-  .page-backdrop::before {
+  .page-backdrop::before,
+  .page-scene {
     display: none;
   }
+}
+
+/* The clip that draws the stepped corners would cut the focus ring away. */
+:root :focus-visible:not(.visually-hidden) {
+  clip-path: none;
 }
 
 @media (forced-colors: active) {

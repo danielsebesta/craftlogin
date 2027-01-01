@@ -10,22 +10,15 @@ import { renderVerificationBadge } from './verification-badge.js';
 // Forty gentle polls cover the five-minute verification code lifetime.
 const MAXIMUM_POLL_ATTEMPTS = 40;
 
-// The heading font is drawn on a pixel grid with 9 columns to the em. At the full size, one line
-// of a 390px wide phone holds 104 columns. A longer name gets the smaller size, so the button
-// of an unverified application stays on the screen.
-const FULL_SIZE_COLUMNS = 104;
-const USUAL_LETTER_COLUMNS = 7;
-// The first match counts. Scripts that the font lacks and that other fonts draw in wide squares
-// come last.
-const LETTER_COLUMNS: readonly (readonly [letters: RegExp, columns: number])[] = [
-  [/[\p{Mn}\p{Me}\p{Cf}]/u, 0],
-  [/[ !'’.,:;il]/u, 4],
-  [/[()[\]+\-IJfjkrt]/u, 6],
-  [/[#&MNVWmwæœДЖЙМФЦШЩЪЫЮжмфцшщъыюΔΛΜΝΦΨΩφψω]/u, 9],
-  [/[\u3000-\u303f\uff01-\uff60\p{Extended_Pictographic}]/u, 10],
-  [/[\p{scx=Bopo}\p{scx=Hang}\p{scx=Hani}\p{scx=Hira}\p{scx=Kana}]/u, 10],
-  [/[\p{scx=Knda}\p{scx=Mlym}\p{scx=Sinh}\p{scx=Taml}\p{scx=Telu}]/u, 10],
-];
+// One line of the heading on a 390px wide phone holds about this many letters. A longer name gets
+// the smaller size and is not repeated, so the button of an unverified application stays on the
+// screen.
+const FULL_SIZE_LETTERS = 18;
+// No place in the line of their own.
+const MARKS = /[\p{Mn}\p{Me}\p{Cf}]/gu;
+// As wide as two Latin letters.
+const WIDE_LETTERS =
+  /[\u3000-\u303f\uff01-\uff60\p{Extended_Pictographic}\p{scx=Bopo}\p{scx=Hang}\p{scx=Hani}\p{scx=Hira}\p{scx=Kana}]/gu;
 
 export type ConsentPermission =
   | { readonly kind: 'text'; readonly text: string }
@@ -100,7 +93,7 @@ export function renderSignInPage(input: SignInPageInput): string {
         }`;
 
   return renderPageDocument({
-    content: `      <section class="card consent-card" aria-labelledby="verification-prefix verification-heading">
+    content: `      <section class="card consent-card signin-card" aria-labelledby="verification-prefix verification-heading">
         <header class="signin-head">
           ${renderPair(input)}
           <p class="signin-prefix" id="verification-prefix">${escapeHtml(strings.heading)}</p>
@@ -154,13 +147,8 @@ function renderAppName(app: SignInApp): string {
 }
 
 function fitsFullSize(name: string): boolean {
-  const columns = Array.from(
-    name,
-    (letter): number =>
-      LETTER_COLUMNS.find(([letters]): boolean => letters.test(letter))?.[1] ??
-      USUAL_LETTER_COLUMNS,
-  );
-  return columns.reduce((total, width): number => total + width, 0) <= FULL_SIZE_COLUMNS;
+  const letters = Array.from(name.replaceAll(MARKS, '')).length;
+  return letters + (name.match(WIDE_LETTERS)?.length ?? 0) <= FULL_SIZE_LETTERS;
 }
 
 function renderOwner(app: SignInApp): string {
@@ -400,7 +388,7 @@ function renderOnlineMethod(
                 <div class="method-instructions" data-hide-on="expired">
                   <div class="signin-address-row">
                     <code class="signin-address" data-address>${escapeHtml(address.code)}<wbr>.${escapeHtml(address.baseDomain)}</code>
-                    ${renderCopyButton({ label: strings.online.copyAddress, target: '[data-address]' })}
+                    ${renderCopyButton({ label: strings.online.copyAddress, primary: true, target: '[data-address]' })}
                   </div>
                   <ol class="steps">
                     ${strings.online.steps.map((text): string => `<li>${escapeHtml(text)}</li>`).join('\n                    ')}

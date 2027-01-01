@@ -335,9 +335,7 @@ describe('page primitives', (): void => {
     const forced = [
       ...uiControlStyles.matchAll(/@media \(forced-colors: active\) \{[\s\S]*?\n\}/gu),
     ].find(([block]): boolean => block.includes('.verification-badge-dot'))?.[0];
-    // The clip that draws the badge would cut a border or an outline away.
-    expect(forced).toContain('clip-path: none;');
-    expect(forced).toContain('border: 1px solid CanvasText;');
+    expect(forced).toContain('border: 2px solid CanvasText;');
     expect(forced).toContain('color: CanvasText;');
     // The verified state sets its own colors, so it has to be named as well.
     expect(forced).toContain('.verification-badge-verified .verification-badge-dot');

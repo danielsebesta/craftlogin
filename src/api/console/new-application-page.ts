@@ -4,11 +4,11 @@ import { escapeHtml } from '../html.js';
 import { renderIcon } from '../ui/icons.js';
 import { renderTitleRow } from '../ui/title-row.js';
 import type { ApplicationFormErrors, ApplicationFormValues } from './application-form.js';
-import { renderNewSecret } from './client-secret.js';
-import { copyableClientIdFact, nameFact, renderFacts } from './facts.js';
+import { copyableClientIdFact, nameFact, newSecretFact, renderFacts } from './facts.js';
 import { renderField, renderRedirectUrisField } from './fields.js';
-import { csrfField } from './markup.js';
+import { csrfField, renderEmptyState } from './markup.js';
 import { renderFailure } from './notices.js';
+import { renderPanelFoot } from './panel.js';
 import { applicationPath, APPLICATIONS_PATH } from './paths.js';
 import { renderConsolePage, type ConsoleViewer } from './shell.js';
 
@@ -41,21 +41,21 @@ export function renderNewApplicationPage(input: NewApplicationPageInput): string
   return renderConsolePage({
     content: `${renderTitleRow({ heading: newApp.heading, lead: newApp.lead })}
         ${renderFailure(errors.form)}
-        <form class="console-form" action="/developers/apps" method="post">
+        <form class="card console-panel" action="/developers/apps" method="post">
           ${csrfField(input.viewer)}
+          <div class="console-panel-body">
           ${name}
           <fieldset class="field">
             <legend class="field-label">${escapeHtml(strings.typeLabel)}</legend>
-            <div class="choice-group">
+            <div class="choice-group console-choices">
               ${renderClientType('public', values.clientType, strings.publicLabel, strings.publicHelp)}
               ${renderClientType('confidential', values.clientType, strings.confidentialLabel, strings.confidentialHelp)}
             </div>
           </fieldset>
           ${redirectUris}
-          <div class="console-actions">
-            <button class="button" type="submit">${escapeHtml(newApp.createAction)}</button>
-            <a class="button button-secondary" href="${APPLICATIONS_PATH}">${escapeHtml(english.developer.confirm.cancel)}</a>
           </div>
+          ${renderPanelFoot(`<button class="button" type="submit">${escapeHtml(newApp.createAction)}</button>
+              <a class="button button-secondary" href="${APPLICATIONS_PATH}">${escapeHtml(english.developer.confirm.cancel)}</a>`)}
         </form>`,
     location: { section: 'applications' },
     title: newApp.heading,
@@ -67,10 +67,12 @@ export function renderNewApplicationPage(input: NewApplicationPageInput): string
 export function renderApplicationLimitPage(viewer: ConsoleViewer): string {
   const strings = english.developer.newApp;
   return renderConsolePage({
-    content: `${renderTitleRow({ heading: strings.heading, lead: english.api.errors.appLimitReached })}
-        <div class="button-row">
-          <a class="button" href="${APPLICATIONS_PATH}">${escapeHtml(strings.limitAction)}</a>
-        </div>`,
+    content: `${renderTitleRow({ heading: strings.heading })}
+        ${renderEmptyState(
+          'briefcase',
+          english.api.errors.appLimitReached,
+          `<a class="button" href="${APPLICATIONS_PATH}">${escapeHtml(strings.limitAction)}</a>`,
+        )}`,
     location: { section: 'applications' },
     title: strings.heading,
     viewer,
@@ -80,17 +82,20 @@ export function renderApplicationLimitPage(viewer: ConsoleViewer): string {
 export function renderCreatedApplicationPage(app: RegisteredApp, viewer: ConsoleViewer): string {
   const strings = english.developer.newApp;
   const confidential = app.clientSecret !== undefined;
-  const secret = app.clientSecret === undefined ? '' : renderNewSecret(app.clientSecret);
+  const facts = [
+    nameFact(app),
+    copyableClientIdFact(app),
+    ...(app.clientSecret === undefined ? [] : [newSecretFact(app.clientSecret)]),
+  ];
   return renderConsolePage({
     content: `${renderTitleRow({
       heading: strings.createdHeading,
       lead: confidential ? strings.createdConfidential : strings.createdPublic,
     })}
-        ${renderFacts([nameFact(app), copyableClientIdFact(app)])}
-        ${secret}
-        <div class="button-row">
-          <a class="button" href="${applicationPath(app.id)}">${escapeHtml(strings.openAction)}</a>
-          <a class="button button-secondary" href="/docs/#quickstart">${renderIcon('bookOpen', 'button-icon')}${escapeHtml(strings.quickstartAction)}</a>
+        <div class="card console-panel">
+          ${renderFacts(facts)}
+          ${renderPanelFoot(`<a class="button" href="${applicationPath(app.id)}">${escapeHtml(strings.openAction)}</a>
+              <a class="button button-secondary" href="/docs/#quickstart">${renderIcon('bookOpen', 'button-icon')}${escapeHtml(strings.quickstartAction)}</a>`)}
         </div>`,
     copyButtons: true,
     location: { section: 'applications' },

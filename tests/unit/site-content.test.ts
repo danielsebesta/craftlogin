@@ -114,7 +114,7 @@ describe('legal pages', (): void => {
   });
 
   it('keeps the legal stylesheet on the shared tokens', (): void => {
-    expect(legalStyles).toContain('font-family: "CraftLogin Sans"');
+    expect(legalStyles).toContain('font-family: "Geist"');
     expect(legalStyles).toContain(':focus-visible');
     expect(legalStyles).toContain('.legal-page');
     expect(legalStyles).toContain('.footer-links');
@@ -153,7 +153,7 @@ describe('reading pages', (): void => {
   it('enlarges docs and legal text from tablets up without touching the shared scale', (): void => {
     for (const styles of [docsStyles, legalStyles]) {
       expect(styles).toMatch(
-        /@media \(min-width: 48rem\) \{\s*\.reading \{\s*font-size: 1\.125rem;/u,
+        /@media \(min-width: 48rem\) \{\s*\.reading \{\s*font-size: 1\.0625rem;/u,
       );
       expect(styles).toContain('--t-base: 1rem;');
     }

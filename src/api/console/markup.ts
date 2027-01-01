@@ -1,5 +1,6 @@
 import type { ManagedApp } from '../../developers/app-management.js';
 import { escapeHtml } from '../html.js';
+import { renderIcon, type IconName } from '../ui/icons.js';
 import type { ConsoleViewer } from './shell.js';
 
 export function csrfField(viewer: ConsoleViewer): string {
@@ -17,8 +18,9 @@ export function renderFace(uuid: string): string {
 }
 
 /** `action` is trusted markup. */
-export function renderEmptyState(message: string, action = ''): string {
+export function renderEmptyState(icon: IconName, message: string, action = ''): string {
   return `<div class="console-empty">
+          ${renderIcon(icon, 'console-empty-icon')}
           <p>${escapeHtml(message)}</p>${action}
         </div>`;
 }

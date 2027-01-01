@@ -8,6 +8,7 @@ import { renderReviewFacts, renderReviewForm } from './review.js';
 import { renderField, textAreaContent } from './fields.js';
 import { csrfField } from './markup.js';
 import { renderNotice, type ShownNotice } from './notices.js';
+import { renderPanel, renderPanelFoot } from './panel.js';
 import { administeredApplicationPath, applicationPath } from './paths.js';
 import { renderConsolePage, type ConsoleViewer } from './shell.js';
 
@@ -31,10 +32,12 @@ export function renderVerificationPage(input: VerificationPageInput): string {
   return renderConsolePage({
     content: `${renderTitleRow({ heading: strings.heading, lead: strings.lead })}
         ${renderNotice(input.notice)}
-        <section class="console-section" aria-labelledby="status-heading">
-          <h2 id="status-heading">${escapeHtml(english.developer.app.statusLabel)}</h2>
-          <p>${renderAppStatus(app)}</p>
-          <p>${requested}${escapeHtml(strings.status[app.verification])}</p>
+        <section class="card console-panel console-setting" aria-labelledby="status-heading">
+          <div class="console-panel-head">
+            <h2 id="status-heading">${escapeHtml(english.developer.app.statusLabel)}</h2>
+            <p>${requested}${escapeHtml(strings.status[app.verification])}</p>
+          </div>
+          ${renderAppStatus(app)}
         </section>
         ${viewer.role === 'admin' ? renderDecision(input) : renderRequest(input)}`,
     location: { app, section: 'verification' },
@@ -49,10 +52,9 @@ function renderRequest(input: VerificationPageInput): string {
   if (app.verification !== 'none') {
     return '';
   }
-  return `<section class="console-section" aria-labelledby="request-heading">
-          <h2 id="request-heading">${escapeHtml(strings.requestHeading)}</h2>
-          <form class="console-form" action="${applicationPath(app.id, 'verification')}" method="post">
+  const form = `<form action="${applicationPath(app.id, 'verification')}" method="post">
             ${csrfField(viewer)}
+            <div class="console-panel-body">
             ${renderField({
               ...(input.rejected === undefined ? {} : { error: input.rejected.error, focus: true }),
               control: (attributes): string =>
@@ -61,11 +63,14 @@ function renderRequest(input: VerificationPageInput): string {
               id: 'verification-note',
               label: strings.noteLabel,
             })}
-            <div class="button-row">
-              <button class="button" type="submit">${escapeHtml(strings.requestAction)}</button>
             </div>
-          </form>
-        </section>`;
+            ${renderPanelFoot(`<button class="button" type="submit">${escapeHtml(strings.requestAction)}</button>`)}
+          </form>`;
+  return renderPanel({
+    content: form,
+    heading: strings.requestHeading,
+    headingId: 'request-heading',
+  });
 }
 
 function renderDecision(input: VerificationPageInput): string {
@@ -73,14 +78,15 @@ function renderDecision(input: VerificationPageInput): string {
   const strings = english.developer.review;
   const controls =
     app.verification === 'verified'
-      ? `<div class="button-row">
-            <a class="button button-danger" href="${administeredApplicationPath(app.id, 'verification/remove')}">${escapeHtml(strings.removeAction)}</a>
-          </div>`
+      ? renderPanelFoot(
+          `<a class="button button-danger" href="${administeredApplicationPath(app.id, 'verification/remove')}">${escapeHtml(strings.removeAction)}</a>`,
+        )
       : renderReviewForm(app, viewer, 'application');
-  return `<section class="console-section" aria-labelledby="decision-heading">
-          <h2 id="decision-heading">${escapeHtml(strings.decisionHeading)}</h2>
-          <p>${escapeHtml(strings.decisionLead)}</p>
-          ${renderReviewFacts(app, input.ownerName)}
-          ${controls}
-        </section>`;
+  return renderPanel({
+    content: `${renderReviewFacts(app, input.ownerName)}
+          ${controls}`,
+    heading: strings.decisionHeading,
+    headingId: 'decision-heading',
+    lead: strings.decisionLead,
+  });
 }

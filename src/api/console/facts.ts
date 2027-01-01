@@ -36,12 +36,21 @@ export function clientIdFact(app: Pick<ManagedApp, 'clientId'>): Fact {
 }
 
 /** The page has to ask the shell for the copy script, or the button stays hidden. */
+function renderCopyField(id: string, value: string, subject: string): string {
+  return `<div class="console-copy"><code id="${id}">${escapeHtml(value)}</code>${renderCopyButton({ subject, target: `#${id}` })}</div>`;
+}
+
 export function copyableClientIdFact(app: Pick<ManagedApp, 'clientId'>): Fact {
+  const label = english.developer.app.clientIdLabel;
+  return { label, value: renderCopyField('client-id', app.clientId, label) };
+}
+
+/** The only moment a secret is readable. */
+export function newSecretFact(clientSecret: string): Fact {
   const strings = english.developer.app;
-  const copy = renderCopyButton({ subject: strings.clientIdLabel, target: '#client-id' });
   return {
-    label: strings.clientIdLabel,
-    value: `<div class="console-copy"><code id="client-id">${escapeHtml(app.clientId)}</code>${copy}</div>`,
+    label: strings.newSecretLabel,
+    value: renderCopyField('client-secret', clientSecret, strings.secretLabel),
   };
 }
 

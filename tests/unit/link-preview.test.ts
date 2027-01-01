@@ -1,3 +1,4 @@
+import { loadImage } from '@napi-rs/canvas';
 import { fastify, type FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -81,11 +82,10 @@ describe('link previews', (): void => {
 
     const card = await server.inject({ method: 'GET', url: `/assets/${SHARE_CARD.file}` });
     expect(card.statusCode).toBe(200);
-    expect(card.headers['content-type']).toBe('image/png');
+    expect(card.headers['content-type']).toBe('image/jpeg');
     expect(card.headers['cache-control']).toBe('public, max-age=31536000, immutable');
-    // Width and height sit at fixed offsets in the PNG header.
-    expect(card.rawPayload.readUInt32BE(16)).toBe(1200);
-    expect(card.rawPayload.readUInt32BE(20)).toBe(630);
+    const picture = await loadImage(card.rawPayload);
+    expect([picture.width, picture.height]).toEqual([1200, 630]);
   });
 
   it('escapes page text inside the tags', (): void => {
@@ -108,14 +108,15 @@ describe('link previews', (): void => {
 });
 
 describe('font preloading', (): void => {
-  it('preloads the two text fonts ahead of the stylesheet', async (): Promise<void> => {
+  it('preloads the text fonts ahead of the stylesheet', async (): Promise<void> => {
     const server = buildServer();
     const { body } = await server.inject({ method: 'GET', url: '/privacy' });
     const preloads = [...body.matchAll(/<link rel="preload" href="([^"]+)"([^>]*)>/gu)];
 
     expect(preloads.map((match): string | undefined => match[1])).toEqual([
-      fontRoute(FONT_FILES.sans),
-      fontRoute(FONT_FILES.sansBold),
+      fontRoute(FONT_FILES.text),
+      fontRoute(FONT_FILES.pixelText),
+      fontRoute(FONT_FILES.pixelTextBold),
     ]);
     for (const [tag, href, attributes] of preloads) {
       // Without crossorigin the browser fetches the font a second time.

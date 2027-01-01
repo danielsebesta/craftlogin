@@ -222,7 +222,9 @@ describe('Developer Console shell', (): void => {
       /<form action="\/developers\/logout" method="post">\s*<input type="hidden" name="csrfToken" value="developer-csrf-token">/u,
     );
     expect(linksOf(body)).toEqual(['/developers', '/developers/sessions', '/docs/']);
-    expect(body).toContain('<a href="/developers" aria-current="page">Applications</a>');
+    expect(body).toMatch(
+      /<a href="\/developers" aria-current="page"><svg[\s\S]*?<\/svg>Applications<\/a>/u,
+    );
     expect(body).not.toContain(english.developer.navigation.administration);
   });
 

@@ -1,3 +1,5 @@
+import { hoverMask, pixelDither, pixelFrame, pixelFrameTop } from './pixel.js';
+
 export const uiControlStyles = `
 .button {
   --button-ink: var(--control-ink);
@@ -20,26 +22,54 @@ export const uiControlStyles = `
   text-decoration: none;
   white-space: normal;
   overflow-wrap: anywhere;
-  background: var(--button-bg);
-  border: 2px solid var(--button-border);
-  border-radius: 0;
+  font-weight: var(--weight-medium);
+  background-color: var(--button-bg);
+  --edge: var(--button-border);
+  ${pixelFrame}
+  position: relative;
+  isolation: isolate;
   cursor: pointer;
-  transition:
-    background-color var(--motion-duration) ease-out,
-    border-color var(--motion-duration) ease-out,
-    color var(--motion-duration) ease-out;
+  transition: color 0s linear calc(var(--motion-duration) / 2);
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
+}
+
+/* The fill of the hovered button. It runs in cell by cell behind the label. */
+.button::before {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  content: "";
+  background: var(--button-hover-bg);
+  clip-path: var(--pixel-clip-inside);
+  mask: ${hoverMask} -832px 0 / 832px 16px repeat-y;
+  transition: mask-position calc(3 * var(--motion-duration)) steps(26);
 }
 
 .button:where(:not(:disabled, [aria-disabled="true"])):hover {
+  --edge: var(--button-hover-border);
   color: var(--button-hover-ink);
-  background: var(--button-hover-bg);
-  border-color: var(--button-hover-border);
 }
 
+.button:where(:not(:disabled, [aria-disabled="true"])):hover::before {
+  mask-position: 0 0;
+}
+
+/* A pressed button sinks by one step. */
 .button:where(:not(:disabled, [aria-disabled="true"])):active {
+  --edge: var(--button-hover-border);
   color: var(--button-hover-ink);
+  translate: 0 2px;
+}
+
+.button:where(:not(:disabled, [aria-disabled="true"])):active::before {
   background: var(--button-active-bg);
-  border-color: var(--button-hover-border);
+}
+
+@media (forced-colors: active) {
+  .button::before {
+    display: none;
+  }
 }
 
 .button-secondary {
@@ -125,7 +155,8 @@ export const uiControlStyles = `
 .field > label,
 .field-label {
   font-size: var(--t-sm);
-  font-weight: 700;
+  font-weight: var(--weight-strong);
+  font-family: var(--font-pixel);
 }
 
 .field-hint {
@@ -136,7 +167,7 @@ export const uiControlStyles = `
 .field-error {
   color: var(--danger-strong);
   font-size: var(--t-xs);
-  font-weight: 700;
+  font-weight: var(--weight-strong);
 }
 
 fieldset {
@@ -148,6 +179,8 @@ fieldset {
 
 legend {
   padding: 0;
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
 }
 
 input:where(:not([type="radio"], [type="checkbox"], [type="hidden"])),
@@ -157,9 +190,9 @@ textarea {
   min-height: var(--control-height);
   padding: 0.5rem 0.75rem;
   color: var(--text);
-  background: var(--surface);
-  border: 2px solid var(--line-strong);
-  border-radius: 0;
+  background-color: var(--bg);
+  --edge: var(--line-strong);
+  ${pixelFrame}
 }
 
 /* Browsers draw placeholders in a gray that is too dark on this background. */
@@ -178,19 +211,19 @@ textarea {
 input:where(:not([type="radio"], [type="checkbox"], [type="hidden"])):hover,
 select:hover,
 textarea:hover {
-  border-color: var(--accent);
+  --edge: var(--accent);
 }
 
 input:where(:not([type="radio"], [type="checkbox"], [type="hidden"])):focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  border-color: var(--accent);
+  --edge: var(--accent);
 }
 
 input:where(:not([type="radio"], [type="checkbox"], [type="hidden"]))[aria-invalid="true"],
 select[aria-invalid="true"],
 textarea[aria-invalid="true"] {
-  border-color: var(--danger);
+  --edge: var(--danger);
 }
 
 .choice-group {
@@ -204,12 +237,13 @@ textarea[aria-invalid="true"] {
   gap: var(--s3);
   align-items: start;
   padding: var(--s3) var(--s4);
-  border: 1px solid var(--line-strong);
+  --edge: var(--line-strong);
+  ${pixelFrame}
   cursor: pointer;
 }
 
 .choice:hover {
-  border-color: var(--control);
+  --edge: var(--control);
 }
 
 .choice input {
@@ -221,13 +255,15 @@ textarea[aria-invalid="true"] {
 }
 
 .choice:has(input:checked) {
-  background: var(--surface);
-  border-color: var(--control);
+  background-color: var(--surface);
+  --edge: var(--control);
 }
 
 .choice-title {
   display: block;
-  font-weight: 700;
+  font-weight: var(--weight-strong);
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
 }
 
 .choice-hint {
@@ -238,23 +274,30 @@ textarea[aria-invalid="true"] {
 
 .table {
   width: 100%;
+  overflow: hidden;
   font-size: var(--t-sm);
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  border-collapse: collapse;
+  background-color: var(--surface);
+  --edge: var(--line-strong);
+  ${pixelFrame}
+  border-spacing: 0;
+  border-collapse: separate;
 }
 
 .table :where(th, td) {
   padding: var(--s3);
   text-align: left;
   vertical-align: top;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 2px solid var(--line);
+}
+
+.table tbody tr:last-child > :where(th, td) {
+  border-bottom: 0;
 }
 
 .table thead th {
   color: var(--muted);
   font-size: var(--t-xs);
-  border-bottom: 1px solid var(--line-strong);
+  border-bottom: 2px solid var(--line-strong);
 }
 
 .table code {
@@ -263,13 +306,14 @@ textarea[aria-invalid="true"] {
 
 .notice {
   padding: var(--s3) var(--s4);
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background-color: var(--surface);
+  --edge: var(--line);
+  ${pixelFrame}
 }
 
 .notice-error {
   color: var(--danger-strong);
-  border-color: var(--danger);
+  --edge: var(--danger);
 }
 
 .verification-badge {
@@ -279,7 +323,6 @@ textarea[aria-invalid="true"] {
   cursor: help;
 }
 
-/* Stepped orthogonal polygon keeps the pixel aesthetic in a circular silhouette. */
 .verification-badge-dot {
   display: inline-flex;
   align-items: center;
@@ -288,26 +331,7 @@ textarea[aria-invalid="true"] {
   height: 1.25rem;
   color: var(--muted);
   background: var(--surface);
-  border: 0;
-  border-radius: 0;
-  clip-path: polygon(
-    30% 0%, 70% 0%,
-    70% 10%, 80% 10%,
-    80% 20%, 90% 20%,
-    90% 30%, 100% 30%,
-    100% 70%,
-    90% 70%, 90% 80%,
-    80% 80%, 80% 90%,
-    70% 90%, 70% 100%,
-    30% 100%,
-    30% 90%, 20% 90%,
-    20% 80%, 10% 80%,
-    10% 70%, 0% 70%,
-    0% 30%,
-    10% 30%, 10% 20%,
-    20% 20%, 20% 10%,
-    30% 10%
-  );
+  clip-path: var(--pixel-clip);
 }
 
 .verification-badge-icon {
@@ -321,14 +345,13 @@ textarea[aria-invalid="true"] {
   background: var(--accent);
 }
 
-/* Forced colors drop the fill, so a border has to draw the shape. The clip would cut it away. */
+/* Forced colors drop the fill, so a border has to draw the shape. */
 @media (forced-colors: active) {
   .verification-badge-dot,
   .verification-badge-verified .verification-badge-dot {
     color: CanvasText;
     background: Canvas;
-    border: 1px solid CanvasText;
-    clip-path: none;
+    border: 2px solid CanvasText;
   }
 }
 
@@ -344,9 +367,9 @@ textarea[aria-invalid="true"] {
   line-height: var(--leading-normal);
   color: var(--text);
   white-space: pre;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 0;
+  background-color: var(--surface);
+  --edge: var(--line);
+  ${pixelFrame}
 }
 
 /* Code stays neutral, so the one marked token is the one the reader has to replace. */
@@ -435,12 +458,19 @@ textarea[aria-invalid="true"] {
 .card {
   min-width: 0;
   padding: var(--panel-padding);
-  background: var(--surface);
-  border: 1px solid var(--line);
+  background-color: var(--surface);
+  --edge: var(--line);
+  ${pixelFrame}
 }
 
 .card-flush {
+  position: relative;
   padding: 0;
+  overflow: hidden;
+}
+
+.card-flush::after {
+  ${pixelFrameTop}
 }
 
 .section {
@@ -484,7 +514,7 @@ textarea[aria-invalid="true"] {
 
 .summary-list dt {
   font-size: var(--t-xs);
-  font-weight: 700;
+  font-weight: var(--weight-strong);
   color: var(--muted);
 }
 
@@ -535,7 +565,7 @@ textarea[aria-invalid="true"] {
 }
 
 .row-list > li + li {
-  border-top: 1px solid var(--line);
+  border-top: 2px solid var(--line);
 }
 
 .row-list-text {
@@ -546,7 +576,9 @@ textarea[aria-invalid="true"] {
 }
 
 .row-list-title {
-  font-weight: 700;
+  font-weight: var(--weight-medium);
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
 }
 
 /* Inline, so the badge stays with the last word of a name that wraps. */
@@ -591,27 +623,30 @@ textarea[aria-invalid="true"] {
   width: 4rem;
   height: 4rem;
   image-rendering: pixelated;
+  clip-path: var(--pixel-clip);
 }
 
 .app-tile-monogram {
   display: grid;
   place-items: center;
   color: var(--text);
-  font-size: 2.25rem;
-  font-weight: 700;
+  font-size: 1.75rem;
+  font-weight: var(--weight-strong);
   line-height: 1;
-  background: var(--line);
+  background-color: var(--surface-raised);
+  --edge: var(--line);
+  ${pixelFrame}
 }
 
 .app-tile-small {
   width: 2rem;
   height: 2rem;
-  font-size: 1.125rem;
+  font-size: 0.9375rem;
 }
 
 @media (forced-colors: active) {
   .app-tile-monogram {
-    border: 1px solid CanvasText;
+    border: 2px solid CanvasText;
   }
 }
 
@@ -619,7 +654,7 @@ textarea[aria-invalid="true"] {
 .side-layout {
   display: grid;
   flex: 1;
-  grid-template-columns: 14rem minmax(0, 1fr);
+  grid-template-columns: 15.5rem minmax(0, 1fr);
   gap: var(--s7);
   padding-block: var(--s6) var(--s7);
 }
@@ -645,9 +680,9 @@ textarea[aria-invalid="true"] {
   gap: var(--s3);
   align-items: center;
   color: var(--text);
-  font-size: var(--t-sm);
-  font-weight: 700;
+  font-weight: var(--weight-strong);
   line-height: 1.4;
+  font-size: var(--t-base);
 }
 
 /* The icon set has only the arrow that points forward. */
@@ -668,23 +703,21 @@ textarea[aria-invalid="true"] {
   min-height: 2.25rem;
   padding: var(--s1) var(--s3);
   color: var(--muted);
+  font-weight: var(--weight-medium);
   text-decoration: none;
+  clip-path: var(--pixel-clip);
+  font-family: var(--font-pixel);
+  font-size: var(--t-lg);
 }
 
 .side-nav a:hover {
   color: var(--text);
+  background: ${pixelDither('var(--surface-raised)')};
 }
 
 .side-nav a[aria-current] {
   color: var(--text);
-  background: var(--surface);
-}
-
-.side-nav a[aria-current]::before {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-left: 2px solid var(--accent);
-  content: "";
+  background: var(--surface-raised);
 }
 
 .side-nav-count {
@@ -692,6 +725,7 @@ textarea[aria-invalid="true"] {
   margin-left: auto;
   color: var(--text);
   background: var(--line);
+  clip-path: var(--pixel-clip);
 }
 
 @media (max-width: 58rem) {
@@ -719,7 +753,7 @@ textarea[aria-invalid="true"] {
     scroll-padding-inline: 50%;
     scrollbar-width: none;
     background: var(--bg);
-    border-block: 1px solid var(--line);
+    border-block: 2px solid var(--line);
   }
 
   .side-nav::-webkit-scrollbar {
@@ -736,7 +770,7 @@ textarea[aria-invalid="true"] {
   }
 
   .side-nav-group + .side-nav-group {
-    border-left: 1px solid var(--line);
+    border-left: 2px solid var(--line);
   }
 
   .side-nav a {
@@ -766,9 +800,10 @@ textarea[aria-invalid="true"] {
   }
 
   .side-nav a[aria-current]::before {
+    position: absolute;
     inset: auto 0 0;
     border-bottom: 2px solid var(--accent);
-    border-left: 0;
+    content: "";
   }
 }
 
