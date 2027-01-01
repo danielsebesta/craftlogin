@@ -55,14 +55,15 @@ function startTestServer(
   pending: (code: string) => boolean = (): boolean => false,
 ): Promise<MinecraftGhostServer> {
   return startGhostServer(
-    { baseDomain: 'craftlogin.com', host: '127.0.0.1', port },
+    { baseDomain: 'craftlogin.com', host: '127.0.0.1', port, signInHost: 'craftlogin.com' },
     {
       logger: createLogger('silent'),
       pendingCodes: {
         hasPendingCode: (code: string): Promise<boolean> => Promise.resolve(pending(code)),
       },
       resolver: {
-        resolve: (): Promise<'unavailable'> => Promise.resolve('unavailable'),
+        resolve: (): Promise<{ status: 'unavailable' }> =>
+          Promise.resolve({ status: 'unavailable' }),
       },
     },
   );
@@ -83,14 +84,15 @@ describe('Minecraft ghost server', (): void => {
 
   it('listens with multi-version online-mode configuration and closes cleanly', async (): Promise<void> => {
     ghostServer = await startGhostServer(
-      { baseDomain: 'craftlogin.com', host: '127.0.0.1', port: 0 },
+      { baseDomain: 'craftlogin.com', host: '127.0.0.1', port: 0, signInHost: 'craftlogin.com' },
       {
         logger: createLogger('silent'),
         pendingCodes: {
           hasPendingCode: (): Promise<boolean> => Promise.resolve(false),
         },
         resolver: {
-          resolve: (): Promise<'unavailable'> => Promise.resolve('unavailable'),
+          resolve: (): Promise<{ status: 'unavailable' }> =>
+            Promise.resolve({ status: 'unavailable' }),
         },
       },
     );
@@ -129,16 +131,16 @@ describe('Minecraft ghost server', (): void => {
     const port = await findAvailablePort();
     let resolutionAttempts = 0;
     ghostServer = await startGhostServer(
-      { baseDomain: 'craftlogin.com', host: '127.0.0.1', port },
+      { baseDomain: 'craftlogin.com', host: '127.0.0.1', port, signInHost: 'craftlogin.com' },
       {
         logger: createLogger('silent'),
         pendingCodes: {
           hasPendingCode: (): Promise<boolean> => Promise.resolve(false),
         },
         resolver: {
-          resolve: (): Promise<'unavailable'> => {
+          resolve: (): Promise<{ status: 'unavailable' }> => {
             resolutionAttempts += 1;
-            return Promise.resolve('unavailable');
+            return Promise.resolve({ status: 'unavailable' });
           },
         },
       },
@@ -207,7 +209,7 @@ describe('Minecraft ghost server', (): void => {
     const checkedCodes: string[] = [];
     let resolutionAttempts = 0;
     ghostServer = await startGhostServer(
-      { baseDomain: 'craftlogin.com', host: '127.0.0.1', port },
+      { baseDomain: 'craftlogin.com', host: '127.0.0.1', port, signInHost: 'craftlogin.com' },
       {
         logger: createLogger('silent'),
         pendingCodes: {
@@ -217,9 +219,9 @@ describe('Minecraft ghost server', (): void => {
           },
         },
         resolver: {
-          resolve: (): Promise<'resolved'> => {
+          resolve: (): Promise<{ status: 'resolved' }> => {
             resolutionAttempts += 1;
-            return Promise.resolve('resolved');
+            return Promise.resolve({ status: 'resolved' });
           },
         },
       },
@@ -264,7 +266,7 @@ describe('Minecraft ghost server', (): void => {
     const port = await findAvailablePort();
     let codeLookups = 0;
     ghostServer = await startGhostServer(
-      { baseDomain: 'craftlogin.com', host: '127.0.0.1', port },
+      { baseDomain: 'craftlogin.com', host: '127.0.0.1', port, signInHost: 'craftlogin.com' },
       {
         logger: createLogger('silent'),
         pendingCodes: {
@@ -274,7 +276,7 @@ describe('Minecraft ghost server', (): void => {
           },
         },
         resolver: {
-          resolve: (): Promise<'resolved'> => Promise.resolve('resolved'),
+          resolve: (): Promise<{ status: 'resolved' }> => Promise.resolve({ status: 'resolved' }),
         },
       },
     );

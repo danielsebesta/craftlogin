@@ -1,209 +1,347 @@
 import { english } from '../locales/en.js';
 import { escapeHtml } from './html.js';
 import { highlightCode } from './ui/code-highlight.js';
-import { renderPageDocument } from './ui/document.js';
+import { renderCopyButton } from './ui/copy-button.js';
+import { renderPageDocument, type PageShare } from './ui/document.js';
 import { renderIcon, type IconName } from './ui/icons.js';
 import { DEMO_PLAYER, formatShowcaseCaption, type DemoPlayer } from './demo-players.js';
-import { siteFooter, siteHeader } from './ui/site-chrome.js';
+import { siteHeader } from './ui/site-chrome.js';
 
 const SOURCE_URL = 'https://github.com/danielsebesta/craftlogin';
 
+// Display-only sample from the verification-code alphabet; not a live session.
+const DEMO_SERVER_ADDRESS = 'K7XQ2M9P.craftlogin.com';
+const DEMO_SIGN_IN_HOST = 'craftlogin.com';
+const CODE_SLOT = '{code}';
+
 export interface LandingPageInput {
   readonly demoPlayer?: DemoPlayer;
+  readonly share?: PageShare;
   readonly showDocumentation: boolean;
 }
 
-interface Section {
-  readonly body: string;
-  readonly icon: IconName;
-  readonly id: string;
-  readonly intro?: string;
-  readonly title: string;
+function avatarUrl(uuid: string, view: string): string {
+  return `/api/avatars/${encodeURIComponent(uuid)}/${view}`;
 }
 
-const FLOW_ICONS = ['login', 'gamepad', 'user'] as const;
-const USE_CASE_ICONS = ['shield', 'briefcase', 'users'] as const;
-
-function renderSteps(): string {
-  return english.landing.flow.items
-    .map(
-      (item, index): string => `
-            <li class="card landing-card">
-              ${renderIcon(FLOW_ICONS[index] ?? 'check', 'list-icon')}
-              <h3>${escapeHtml(item.title)}</h3>
-              <p>${escapeHtml(item.detail)}</p>
-            </li>`,
-    )
-    .join('');
+function playerFace(player: DemoPlayer): string {
+  return `<img class="player-face" src="${escapeHtml(avatarUrl(player.uuid, 'face'))}" alt="" width="48" height="48" loading="lazy" decoding="async">`;
 }
 
-function renderPlayerCard(demoPlayer: DemoPlayer): string {
-  const strings = english.landing;
-  const uuid = encodeURIComponent(demoPlayer.uuid);
-  return `<div class="card player-card">
-            <div class="player-card-head">
-              <img src="/api/avatars/${uuid}/bust" alt="${escapeHtml(strings.avatars.exampleAlt)}" width="128" height="128" loading="lazy" decoding="async">
-              <div class="player-card-identity">
-                <span class="player-name">${escapeHtml(demoPlayer.name)}</span>
-                <code class="player-uuid">${escapeHtml(demoPlayer.uuid)}</code>
-                <span class="player-verified">${renderIcon('check', 'list-icon')}${escapeHtml(strings.claims.verifiedLabel)}</span>
-              </div>
-            </div>
-            <dl class="claim-list">
-              ${strings.claims.rows
-                .map(
-                  (row): string => `<div class="claim-row">
-                <dt><code>${escapeHtml(row.claim)}</code></dt>
-                <dd>${escapeHtml(row.detail)}</dd>
+function demoWindow(frame: string): string {
+  return `<div class="demo-window" aria-hidden="true">${frame}</div>`;
+}
+
+function demoBrowser(body: string): string {
+  return demoWindow(`<div class="demo-browser">
+                <div class="demo-bar"><span class="demo-address">${renderIcon('lock')}${escapeHtml(english.landing.demo.siteAddress)}</span></div>
+                ${body}
+              </div>`);
+}
+
+// The first two lines come from the message the server really sends, so the demo cannot
+// drift from the game. Solid squares stand in for the code: only the player can read it.
+function renderKickMessage(): string {
+  const [enterCode = '', signingIn = ''] = english.minecraft
+    .successWithCode(english.landing.demo.appName, CODE_SLOT, DEMO_SIGN_IN_HOST)
+    .split('\n');
+  return `<p>${escapeHtml(enterCode).replace(CODE_SLOT, '<span class="kick-code"></span>')}</p>
+                  <p>${escapeHtml(signingIn)}</p>`;
+}
+
+function renderFlow(demoPlayer: DemoPlayer): string {
+  const { demo, flow } = english.landing;
+  const steps = [
+    {
+      copy: flow.button,
+      window: demoBrowser(
+        `<div class="demo-body">
+                  <p class="demo-title">${escapeHtml(demo.siteHeading)}</p>
+                  <p class="demo-muted">${escapeHtml(demo.siteText)}</p>
+                  <span class="button"><img src="/favicon-96x96.png" alt="" width="24" height="24" decoding="async">${escapeHtml(demo.signInButton)}</span>
+                </div>`,
+      ),
+    },
+    {
+      copy: flow.join,
+      window: demoWindow(
+        `<div class="demo-game">
+                <div class="demo-join">
+                  <span class="demo-game-title">${escapeHtml(demo.gameTitle)}</span>
+                  <span class="demo-muted">${escapeHtml(demo.addressLabel)}</span>
+                  <span class="demo-field"><span class="demo-typed">${escapeHtml(DEMO_SERVER_ADDRESS)}</span></span>
+                  <span class="demo-game-button">${escapeHtml(demo.joinButton)}</span>
+                </div>
+                <div class="demo-body demo-kick">
+                  <p class="demo-muted">${escapeHtml(demo.kickTitle)}</p>
+                  ${renderKickMessage()}
+                </div>
               </div>`,
-                )
-                .join('\n              ')}
-            </dl>
-          </div>`;
+      ),
+    },
+    {
+      copy: flow.result,
+      window: demoBrowser(
+        `<div class="demo-body demo-result">
+                  <img class="demo-player" src="${escapeHtml(avatarUrl(demoPlayer.uuid, 'bust'))}" alt="" width="96" height="96" decoding="async">
+                  <p class="demo-title">${escapeHtml(demoPlayer.name)}</p>
+                  <p class="player-verified">${renderIcon('check')}${escapeHtml(demo.signedIn)}</p>
+                </div>`,
+      ),
+    },
+  ];
+
+  return `<section class="container landing-section" aria-labelledby="flow-heading">
+      <div class="section-head">
+        <h2 id="flow-heading">${escapeHtml(flow.heading)}</h2>
+      </div>
+      <ol class="handoff">
+          ${steps
+            .map(
+              (step, index): string => `<li class="handoff-step">
+              <div class="handoff-visual">${index === 0 ? '' : renderIcon('arrowRight', 'ui-icon handoff-arrow')}${step.window}</div>
+              <div class="handoff-copy">
+                <h3>${escapeHtml(step.copy.title)}</h3>
+                <p>${escapeHtml(step.copy.detail)}</p>
+              </div>
+            </li>`,
+            )
+            .join('\n          ')}
+        </ol>
+    </section>`;
+}
+
+function renderProof(demoPlayer: DemoPlayer): string {
+  const strings = english.landing.proof;
+  const side = (heading: string, face: string, status: string): string => `<div class="proof-side">
+          <h3>${escapeHtml(heading)}</h3>
+          <div class="proof-comment">
+            ${face}
+            <div>
+              <p class="proof-author"><strong>${escapeHtml(demoPlayer.name)}</strong>${status}</p>
+              <p>${escapeHtml(strings.message)}</p>
+            </div>
+          </div>
+        </div>`;
+
+  return `<section class="container landing-section" aria-labelledby="proof-heading">
+      <div class="landing-split">
+      <div class="section-head">
+        <h2 id="proof-heading">${escapeHtml(strings.heading)}</h2>
+      </div>
+      <div class="card proof">
+        ${side(
+          strings.nickname.heading,
+          `<span class="proof-unknown">${renderIcon('user')}</span>`,
+          `<span class="proof-unverified">${escapeHtml(strings.nickname.status)}</span>`,
+        )}
+        ${side(
+          strings.verified.heading,
+          playerFace(demoPlayer),
+          `<span class="player-verified">${renderIcon('check')}${escapeHtml(strings.verified.status)}</span>`,
+        )}
+      </div>
+      </div>
+      <ul class="column-list">
+        ${strings.useCases
+          .map(
+            (useCase): string => `<li>
+          <h3>${escapeHtml(useCase.title)}</h3>
+          <p>${escapeHtml(useCase.detail)}</p>
+        </li>`,
+          )
+          .join('\n        ')}
+      </ul>
+    </section>`;
+}
+
+function renderClaims(demoPlayer: DemoPlayer): string {
+  const strings = english.landing.claims;
+  // The address in the "picture" claim answers with exactly this image.
+  const picture = `<dd class="payload-picture"><img src="/avatar/${encodeURIComponent(demoPlayer.uuid)}" alt="" width="64" height="64" loading="lazy" decoding="async"></dd>`;
+  const rows = [
+    { code: highlightCode(`"sub": "${demoPlayer.uuid}",`), detail: strings.sub, media: '' },
+    {
+      code: highlightCode(`"preferred_username": "${demoPlayer.name}",`),
+      detail: strings.preferredUsername,
+      media: '',
+    },
+    {
+      // Where the address has to wrap, it does so at a slash and not inside a word.
+      code: highlightCode(`"picture": "https://craftlogin.com/avatar/${demoPlayer.uuid}"`).replace(
+        '/avatar/',
+        '/<wbr>avatar/<wbr>',
+      ),
+      detail: strings.picture,
+      media: picture,
+    },
+  ];
+
+  return `<section class="container landing-section landing-split" aria-labelledby="claims-heading">
+      <div class="section-head">
+        <h2 id="claims-heading">${escapeHtml(strings.heading)}</h2>
+        <p>${escapeHtml(strings.text)}</p>
+      </div>
+      <div class="card payload">
+        <span class="payload-brace" aria-hidden="true">{</span>
+        <dl>
+          ${rows
+            .map(
+              (row): string => `<div class="payload-row">
+            <dt><code>${row.code}</code></dt>
+            <dd>${escapeHtml(row.detail)}</dd>${row.media}
+          </div>`,
+            )
+            .join('\n          ')}
+        </dl>
+        <span class="payload-brace" aria-hidden="true">}</span>
+      </div>
+    </section>`;
+}
+
+function renderAvatars(demoPlayer: DemoPlayer): string {
+  const strings = english.landing.avatars;
+  const views = [
+    { label: strings.face, name: 'face' },
+    { label: strings.bust, name: 'bust' },
+    { label: strings.body, name: 'body' },
+    { label: strings.side, name: 'side' },
+    { label: strings.back, name: 'back' },
+    { label: strings.wings, name: 'wings' },
+  ] as const;
+
+  return `<section class="container landing-section" aria-labelledby="avatars-heading">
+      <div class="card card-flush bench">
+        <div class="bench-intro">
+          <div class="section-head">
+            <h2 id="avatars-heading">${escapeHtml(strings.heading)}</h2>
+            <p>${escapeHtml(strings.text)}</p>
+          </div>
+          <form class="bench-form" data-avatar-lookup>
+            <label class="field-label" for="avatar-lookup-input">${escapeHtml(strings.lookupLabel)}</label>
+            <div class="bench-url">
+              <div class="bench-field">
+                <span class="bench-path" aria-hidden="true">/api/avatars/</span><input id="avatar-lookup-input" name="player" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="${escapeHtml(demoPlayer.name)}">
+              </div>
+              <button class="button button-secondary" type="submit">${escapeHtml(strings.lookupAction)}</button>
+            </div>
+            <p class="bench-caption" aria-live="polite" data-avatar-caption data-caption-template="${escapeHtml(strings.showcaseCaption)}" data-empty-message="${escapeHtml(strings.lookupEmpty)}">${escapeHtml(formatShowcaseCaption(strings.showcaseCaption, demoPlayer))}</p>
+          </form>
+        </div>
+        <ul class="bench-stage">
+          ${views
+            .map(
+              (view): string => `<li class="bench-view">
+            <img src="${escapeHtml(avatarUrl(demoPlayer.uuid, view.name))}" alt="${escapeHtml(strings.exampleAlt)}: ${escapeHtml(view.label)}" width="128" height="128" loading="lazy" decoding="async" data-avatar-view="${view.name}">
+            <code>${view.name}</code>
+          </li>`,
+            )
+            .join('\n          ')}
+        </ul>
+      </div>
+    </section>`;
+}
+
+function renderSecurity(): string {
+  const strings = english.landing.security;
+  const column = (items: readonly string[], icon: IconName, heading: string): string => `<div>
+        <h3>${escapeHtml(heading)}</h3>
+        <ul class="ledger-list">
+          ${items
+            .map(
+              (item): string =>
+                `<li>${renderIcon(icon, 'ui-icon ledger-icon')}${escapeHtml(item)}</li>`,
+            )
+            .join('\n          ')}
+        </ul>
+      </div>`;
+
+  return `<section class="container landing-section landing-split" aria-labelledby="security-heading">
+      <div class="section-head">
+        <h2 id="security-heading">${escapeHtml(strings.heading)}</h2>
+        <p>${escapeHtml(strings.text)}</p>
+        <a href="/privacy">${escapeHtml(strings.privacyAction)}</a>
+      </div>
+      <div class="ledger">
+        ${column(strings.stored.items, 'check', strings.stored.heading)}
+        ${column(strings.neverStored.items, 'close', strings.neverStored.heading)}
+      </div>
+    </section>`;
+}
+
+function renderGetStarted(): string {
+  const strings = english.landing.getStarted;
+  const promptStrings = english.landing.aiPrompt;
+
+  return `<section class="container landing-section" aria-labelledby="get-started-heading">
+      <div class="card start-band">
+        <div class="section-head">
+          <h2 id="get-started-heading">${escapeHtml(strings.heading)}</h2>
+          <p>${escapeHtml(strings.intro)}</p>
+        </div>
+        <ol class="start-steps">
+          ${strings.steps
+            .map(
+              (step): string => `<li>
+            <h3>${escapeHtml(step.title)}</h3>
+            <p>${escapeHtml(step.detail)}</p>
+          </li>`,
+            )
+            .join('\n          ')}
+        </ol>
+        <div class="button-row landing-actions">
+          <a class="button" href="/developers">${renderIcon('briefcase', 'button-icon')}${escapeHtml(strings.consoleAction)}</a>
+          <a class="button button-secondary" href="/docs/">${renderIcon('bookOpen', 'button-icon')}${escapeHtml(strings.docsAction)}</a>
+        </div>
+        <div class="agent" id="implement-with-ai">
+          <div class="agent-head">
+            <div>
+              <h3 id="implement-with-ai-heading">${escapeHtml(promptStrings.heading)}</h3>
+              <p>${escapeHtml(promptStrings.text)}</p>
+            </div>
+            ${renderCopyButton({ label: promptStrings.copy, target: '#craftlogin-agent-prompt' })}
+          </div>
+          <details>
+            <summary>${escapeHtml(promptStrings.show)}</summary>
+            <pre id="craftlogin-agent-prompt" class="code-block" aria-labelledby="implement-with-ai-heading"><code>${highlightCode(promptStrings.prompt)}</code></pre>
+          </details>
+        </div>
+      </div>
+    </section>`;
 }
 
 export function renderLandingPage(input: LandingPageInput): string {
   const strings = english.landing;
-  const claims = strings.claims;
   const demoPlayer = input.demoPlayer ?? DEMO_PLAYER;
 
   const secondaryAction = input.showDocumentation
     ? `<a class="button button-secondary" href="/docs/">${renderIcon('bookOpen', 'button-icon')}${escapeHtml(strings.hero.documentationAction)}</a>`
     : `<a class="button button-secondary" href="${SOURCE_URL}">${renderIcon('externalLink', 'button-icon')}${escapeHtml(strings.hero.githubAction)}</a>`;
 
-  const sections: readonly Section[] = [
-    {
-      body: `<ol class="landing-steps card-grid">${renderSteps()}
-          </ol>`,
-      icon: 'login',
-      id: 'flow',
-      title: strings.flow.heading,
-    },
-    {
-      body: `<ul class="use-list card-grid">${strings.useCases.items
-        .map(
-          (item, index): string => `
-            <li class="card landing-card">
-              ${renderIcon(USE_CASE_ICONS[index] ?? 'check', 'list-icon')}
-              <h3>${escapeHtml(item.title)}</h3>
-              <p>${escapeHtml(item.detail)}</p>
-            </li>`,
-        )
-        .join('')}
-          </ul>`,
-      icon: 'users',
-      id: 'uses',
-      title: strings.useCases.heading,
-    },
-    {
-      body: `${renderPlayerCard(demoPlayer)}
-          <h3 class="chips-label">${escapeHtml(claims.scopesHeading)}</h3>
-          <ul class="scope-chips">
-            ${claims.scopes
-              .map(
-                (scope): string =>
-                  `<li><code>${escapeHtml(scope.name)}</code><span class="muted">${escapeHtml(scope.detail)}</span></li>`,
-              )
-              .join('\n            ')}
-          </ul>`,
-      icon: 'user',
-      id: 'claims',
-      intro: claims.text,
-      title: claims.heading,
-    },
-    {
-      body: `<form class="avatar-lookup" data-avatar-lookup>
-            <label class="field-label" for="avatar-lookup-input">${escapeHtml(strings.avatars.lookupLabel)}</label>
-            <div class="input-action-row avatar-lookup-row">
-              <input id="avatar-lookup-input" name="player" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="64" placeholder="${escapeHtml(demoPlayer.name)}">
-              <button class="button" type="submit">${escapeHtml(strings.avatars.lookupAction)}</button>
-            </div>
-          </form>
-          <ul class="avatar-showcase">
-            ${[
-              { label: strings.avatars.face, view: 'face' },
-              { label: strings.avatars.bust, view: 'bust' },
-              { label: strings.avatars.body, view: 'body' },
-            ]
-              .map(
-                (item): string => `<li class="card card-compact avatar-card">
-              <img src="/api/avatars/${encodeURIComponent(demoPlayer.uuid)}/${item.view}" alt="${escapeHtml(strings.avatars.exampleAlt)}: ${escapeHtml(item.label)}" width="128" height="128" loading="lazy" decoding="async" data-avatar-view="${item.view}">
-              <h3>${escapeHtml(item.label)}</h3>
-              <code>/api/avatars/:identifier/${item.view}</code>
-            </li>`,
-              )
-              .join('\n            ')}
-          </ul>
-          <p class="avatar-credit" data-avatar-caption data-caption-template="${escapeHtml(strings.avatars.showcaseCaption)}">${escapeHtml(formatShowcaseCaption(strings.avatars.showcaseCaption, demoPlayer))}</p>
-          <p class="avatar-credit" data-avatar-status hidden>${escapeHtml(strings.avatars.lookupEmpty)}</p>`,
-      icon: 'gamepad',
-      id: 'avatars',
-      intro: strings.avatars.text,
-      title: strings.avatars.heading,
-    },
-    {
-      body: '',
-      icon: 'shield',
-      id: 'security',
-      intro: strings.security.text,
-      title: strings.security.heading,
-    },
-    {
-      body: `<ul class="start-list card-grid">
-            <li class="card landing-card start-card">
-              ${renderIcon('key', 'list-icon')}
-              <h3>${escapeHtml(strings.getStarted.console.title)}</h3>
-              <p>${escapeHtml(strings.getStarted.console.detail)}</p>
-              <a class="button" href="/developers">${escapeHtml(strings.getStarted.console.action)}</a>
-            </li>
-            <li class="card landing-card start-card">
-              ${renderIcon('bookOpen', 'list-icon')}
-              <h3>${escapeHtml(strings.getStarted.docs.title)}</h3>
-              <p>${escapeHtml(strings.getStarted.docs.detail)}</p>
-              <a class="button button-secondary" href="/docs/">${escapeHtml(strings.getStarted.docs.action)}</a>
-            </li>
-            <li class="card landing-card start-card" id="implement-with-ai">
-              ${renderIcon('sparkles', 'list-icon')}
-              <h3 id="implement-with-ai-heading">${escapeHtml(strings.aiPrompt.heading)}</h3>
-              <p>${escapeHtml(strings.aiPrompt.text)}</p>
-              <details class="prompt-details">
-                <summary>${escapeHtml(strings.aiPrompt.preview)}</summary>
-                <pre id="craftlogin-agent-prompt" class="code-block" tabindex="0"><code>${highlightCode(strings.aiPrompt.prompt)}</code></pre>
-              </details>
-              <button class="button button-secondary" type="button" data-copy-target="#craftlogin-agent-prompt" data-copied-label="${escapeHtml(strings.aiPrompt.copied)}">${escapeHtml(strings.aiPrompt.copy)}</button>
-            </li>
-          </ul>`,
-      icon: 'sparkles',
-      id: 'get-started',
-      intro: strings.getStarted.intro,
-      title: strings.getStarted.heading,
-    },
-  ];
-
   return renderPageDocument({
     content: `      <section class="landing-hero" aria-labelledby="hero-heading">
-        <h1 id="hero-heading">${escapeHtml(strings.hero.heading)}</h1>
-        <p class="landing-lead">${escapeHtml(strings.hero.lead)}</p>
-        <div class="button-row landing-actions">
-          <a class="button" href="/developers">${renderIcon('key', 'button-icon')}${escapeHtml(strings.hero.consoleAction)}</a>
-          ${secondaryAction}
+        <div class="container landing-hero-copy">
+          <h1 id="hero-heading">${escapeHtml(strings.hero.heading)}</h1>
+          <p class="landing-lead">${escapeHtml(strings.hero.lead)}</p>
+          <div class="button-row landing-actions">
+            <a class="button" href="/developers">${renderIcon('briefcase', 'button-icon')}${escapeHtml(strings.hero.consoleAction)}</a>
+            ${secondaryAction}
+          </div>
+          <p class="landing-requirement">${escapeHtml(strings.hero.requirement)}</p>
         </div>
+        <div class="landing-scene" aria-hidden="true"></div>
       </section>
-${sections
-  .map(
-    (section): string => `
-      <section class="landing-section" aria-labelledby="${section.id}-heading">
-        <h2 class="icon-heading" id="${section.id}-heading">${renderIcon(section.icon, 'heading-icon')}${escapeHtml(section.title)}</h2>
-        ${section.intro === undefined ? '' : `<p class="section-intro">${escapeHtml(section.intro)}</p>`}
-        ${section.body}
-      </section>`,
-  )
-  .join('')}`,
+${renderFlow(demoPlayer)}
+${renderProof(demoPlayer)}
+${renderClaims(demoPlayer)}
+${renderAvatars(demoPlayer)}
+${renderSecurity()}
+${renderGetStarted()}`,
     description: strings.hero.lead,
-    footer: siteFooter(),
     header: siteHeader('/'),
-    mainClass: 'container',
-    script: ['/assets/prompt-copy.js', '/assets/avatar-lookup.js'],
+    mainClass: 'landing',
+    script: ['/assets/copy-button.js', '/assets/avatar-lookup.js'],
+    ...(input.share === undefined ? {} : { share: input.share }),
     stylesheet: '/assets/landing.css',
     title: `${strings.navigation.brand} · ${strings.hero.heading}`,
   });
