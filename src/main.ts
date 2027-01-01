@@ -19,7 +19,7 @@ import { PrismaAppIconStore } from './developers/app-icon-store.js';
 import { PrismaAppManager } from './developers/app-management.js';
 import { resolveOwnerProfile } from './developers/developer-identifier.js';
 import { PrismaDeveloperAccessRepository } from './developers/developer-repository.js';
-import { ensureConsoleClient } from './developers/console-client.js';
+import { ensureAccountClient, ensureConsoleClient } from './developers/console-client.js';
 import { DeveloperSessionService } from './developers/session-service.js';
 import { RedisDeveloperSessionStore } from './developers/session-store.js';
 import type { PrismaClient } from './generated/prisma/client.js';
@@ -29,7 +29,11 @@ import { createRedisClient } from './infrastructure/redis.js';
 import { getErrorKind } from './logging/error-kind.js';
 import { createLogger } from './logging/logger.js';
 import { RedisMinecraftCache } from './mojang/cache.js';
-import { HttpMojangClient, type MojangLogger } from './mojang/client.js';
+import {
+  HttpMojangClient,
+  PUBLIC_MOJANG_REQUESTS_PER_MINUTE,
+  type MojangLogger,
+} from './mojang/client.js';
 import { HttpDefaultSkinStore } from './mojang/default-skins.js';
 import { HttpSkinStore } from './mojang/skin-store.js';
 import { startGhostServer, type MinecraftGhostServer } from './mc-server/ghost-server.js';
@@ -52,8 +56,12 @@ async function main(): Promise<void> {
   const credentials = loadOAuthCredentials(process.env, environment.nodeEnvironment);
   const microsoftCredentials = loadMicrosoftOAuthCredentials(process.env);
   const logger = createLogger(environment.logLevel);
-  const database = createDatabaseClient(environment.databaseUrl);
+  const database = createDatabaseClient(environment.databaseUrl, environment.databasePoolMax);
   const redis = createRedisClient(environment.redisUrl);
+  const cacheRedis = createRedisClient(environment.cacheRedisUrl);
+  cacheRedis.on('error', (error: Error): void => {
+    logger.warn({ errorKind: getErrorKind(error) }, 'Cache Redis connection failed');
+  });
   redis.on('error', (error: Error): void => {
     logger.error({ errorKind: getErrorKind(error) }, 'Redis connection failed');
   });
@@ -62,7 +70,7 @@ async function main(): Promise<void> {
   let minecraft: MinecraftGhostServer | null = null;
   const sweeper = new ExpiredRefreshTokenSweeper(database, logger);
   try {
-    await Promise.all([database.$connect(), redis.connect()]);
+    await Promise.all([database.$connect(), redis.connect(), cacheRedis.connect()]);
     sweeper.start();
 
     const verification = new RedisVerificationStore(redis);
@@ -72,8 +80,15 @@ async function main(): Promise<void> {
         logger.warn(details, message);
       },
     };
-    const mojangCache = new RedisMinecraftCache(redis);
-    const players = new HttpMojangClient({ cache: mojangCache, logger: mojangLogger });
+    const mojangCache = new RedisMinecraftCache(cacheRedis);
+    // Public avatar and profile traffic has its own allowance and cooldown, so it
+    // cannot stop the lookups that sign-in depends on.
+    const players = new HttpMojangClient({
+      cache: mojangCache,
+      logger: mojangLogger,
+      requestsPerMinute: PUBLIC_MOJANG_REQUESTS_PER_MINUTE,
+    });
+    const verificationPlayers = new HttpMojangClient({ cache: mojangCache, logger: mojangLogger });
     const skins = new HttpSkinStore({ cache: mojangCache, logger });
     const avatars = new CachedAvatarService({
       cache: mojangCache,
@@ -87,12 +102,16 @@ async function main(): Promise<void> {
     const skinVerification = new SkinVerificationService(
       new RedisSkinVerificationStore(redis),
       verification,
-      players,
-      skins,
+      verificationPlayers,
+      new HttpSkinStore({ cache: mojangCache, logger }),
       verifiedUsers,
       logger,
     );
-    const verificationResolver = new VerificationResolver(verification, verifiedUsers, players);
+    const verificationResolver = new VerificationResolver(
+      verification,
+      verifiedUsers,
+      verificationPlayers,
+    );
     const microsoftVerification = new MicrosoftOAuthVerificationService(
       new HttpMicrosoftOAuthClient({
         clientId: microsoftCredentials.clientId,
@@ -108,6 +127,7 @@ async function main(): Promise<void> {
         baseDomain: environment.minecraftBaseDomain,
         host: environment.minecraftHost,
         port: environment.minecraftPort,
+        signInHost: new URL(environment.oidcIssuer).host,
       },
       {
         logger,
@@ -121,9 +141,6 @@ async function main(): Promise<void> {
       throw new TypeError('A cookie key is required for developer sessions');
     }
     const owner = await resolveOwnerProfile(environment.developerOwner, players);
-    if (environment.developerOwner !== undefined && owner === undefined) {
-      logger.warn('The configured DEVELOPER_OWNER could not be resolved to a Minecraft profile');
-    }
     const developers = new PrismaDeveloperAccessRepository(database, owner?.uuid);
     if (owner !== undefined) {
       // The owner is re-granted on every boot so the account stays admin even
@@ -139,8 +156,11 @@ async function main(): Promise<void> {
       developerSessionKey,
     );
     const consoleClient = await ensureConsoleClient(database, environment.oidcIssuer, owner?.uuid);
+    await ensureAccountClient(database, environment.oidcIssuer);
+    const clients = new PrismaClientDirectory(database, logger);
     const oauth = createOAuthRuntime(
       {
+        clientNames: clients,
         cookieKeys: credentials.cookieKeys,
         issuer: environment.oidcIssuer,
         jwks: credentials.jwks,
@@ -155,10 +175,10 @@ async function main(): Promise<void> {
       database,
       redis,
     );
-    oauth.provider.proxy = environment.httpTrustProxy;
+    oauth.provider.proxy =
+      environment.httpTrustedProxies !== undefined || environment.httpTrustProxy;
     installSessionSignalLogging(oauth.provider, logger, credentials.cookieKeys);
     const developerAuthentication = new DeveloperRequestAuthenticator(developerSessions);
-    const clients = new PrismaClientDirectory(database);
     api = await createApiServer({
       accessTokens: new ProviderAccessTokenAuthenticator(oauth.provider),
       appManager: new PrismaAppManager(database),
@@ -166,6 +186,7 @@ async function main(): Promise<void> {
       apps: new PrismaAppRegistrar(database),
       clients,
       cookieKeys: credentials.cookieKeys,
+      database,
       developerAuthentication,
       consoleClient,
       developerSessions,
@@ -185,8 +206,9 @@ async function main(): Promise<void> {
       oidcHandler: oauth.provider.callback(),
       ...(owner === undefined ? {} : { ownerUuid: owner.uuid }),
       rateLimitRedis: redis,
+      redis,
       readiness: new InfrastructureReadinessCheck(database, redis),
-      trustProxy: environment.httpTrustProxy,
+      trustProxy: environment.httpTrustedProxies ?? environment.httpTrustProxy,
       users: new PrismaCurrentUserLookup(database, usernames),
     });
     await api.listen({ host: environment.httpHost, port: environment.httpPort });
@@ -200,7 +222,16 @@ async function main(): Promise<void> {
       'CraftLogin is listening',
     );
   } catch (error: unknown) {
-    await closeAfterStartupFailure(api, minecraft, sweeper, redis, database, logger, error);
+    await closeAfterStartupFailure(
+      api,
+      minecraft,
+      sweeper,
+      redis,
+      cacheRedis,
+      database,
+      logger,
+      error,
+    );
   }
 
   let shuttingDown = false;
@@ -209,7 +240,7 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
-    void closeResources(api, minecraft, sweeper, redis, database, logger)
+    void closeResources(api, minecraft, sweeper, redis, cacheRedis, database, logger)
       .then((): void => {
         logger.info({ signal }, 'CraftLogin stopped');
       })
@@ -227,12 +258,13 @@ async function closeAfterStartupFailure(
   minecraft: MinecraftGhostServer | null,
   sweeper: ExpiredRefreshTokenSweeper,
   redis: Redis,
+  cacheRedis: Redis,
   database: PrismaClient,
   logger: Logger,
   startupError: unknown,
 ): Promise<never> {
   try {
-    await closeResources(api, minecraft, sweeper, redis, database, logger);
+    await closeResources(api, minecraft, sweeper, redis, cacheRedis, database, logger);
   } catch (cleanupError: unknown) {
     throw new AggregateError([startupError, cleanupError], 'Startup and cleanup failed', {
       cause: cleanupError,
@@ -246,6 +278,7 @@ async function closeResources(
   minecraft: MinecraftGhostServer | null,
   sweeper: ExpiredRefreshTokenSweeper,
   redis: Redis,
+  cacheRedis: Redis,
   database: PrismaClient,
   logger: Logger,
 ): Promise<void> {
@@ -266,15 +299,14 @@ async function closeResources(
     }
   }
 
-  try {
-    if (redis.status === 'ready') {
-      await redis.quit();
-    } else {
-      redis.disconnect();
+  for (const client of [redis, cacheRedis]) {
+    try {
+      if (client.status === 'ready') await client.quit();
+      else client.disconnect();
+    } catch (error: unknown) {
+      client.disconnect();
+      failures.push(error);
     }
-  } catch (error: unknown) {
-    redis.disconnect();
-    failures.push(error);
   }
   try {
     await database.$disconnect();

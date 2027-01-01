@@ -21,7 +21,10 @@ import {
 import type { VerificationStatus } from './types.js';
 
 interface PrimaryVerificationStore {
-  claimInteraction(interactionId: string): Promise<VerificationClaim | null>;
+  claimInteraction(
+    interactionId: string,
+    skinClaim?: SkinVerificationCheckClaim,
+  ): Promise<VerificationClaim | null>;
   complete(
     claim: VerificationClaim,
     player: { uuid: string; username: string },
@@ -96,20 +99,20 @@ export class SkinVerificationService {
         throw new SkinVerificationPlayerNotFoundError('The Minecraft player profile was not found');
       }
 
-      const source =
+      const original =
         profile.texture === undefined
-          ? await createFallbackJavaSkin()
+          ? undefined
           : (await this.skins.fetchSkin(profile.texture.hash))?.body;
-      if (source === undefined) {
+      if (profile.texture !== undefined && original === undefined) {
         throw new SkinVerificationResolutionError('The current Minecraft skin is unavailable');
       }
-      const marked = await createSkinMarkerChallenge(source);
+      const marked = await createSkinMarkerChallenge(original ?? (await createFallbackJavaSkin()));
       return await this.challenges.create(interactionId, {
         body: marked.body,
         height: marked.height,
         markerHash: marked.markerHash,
         model: marked.height === 32 ? 'classic' : (profile.texture?.model ?? 'classic'),
-        originalBody: source,
+        ...(original === undefined ? {} : { originalBody: original }),
         username: profile.username,
         userUuid: profile.uuid,
       });
@@ -183,11 +186,17 @@ export class SkinVerificationService {
     skinClaim: SkinVerificationCheckClaim,
     player: { readonly username: string; readonly uuid: string },
   ): Promise<VerificationStatus> {
-    const verificationClaim = await this.verification.claimInteraction(interactionId);
+    // Checking the challenge's claim and claiming the primary record must be one
+    // Redis transition: "not you" may have discarded it during the HTTP lookup.
+    const verificationClaim = await this.verification.claimInteraction(interactionId, skinClaim);
     if (verificationClaim === null) {
       const status = await this.verification.getStatus(interactionId);
       if (status.status === 'pending') {
         await this.releaseChallenge(skinClaim);
+      } else if (status.status === 'expired' && status.finalized !== true) {
+        // Only the record ran out. The player already wears the marked skin, so the challenge
+        // stays and resolves the next record. It may have run out as well, or been discarded.
+        await this.challenges.releaseCheck(skinClaim);
       } else {
         await this.challenges.deleteClaimed(skinClaim);
       }

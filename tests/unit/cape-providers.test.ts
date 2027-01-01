@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  CapeProviderUnavailableError,
   fetch5zigCape,
   fetchLabymodCape,
   fetchMinecraftcapesCape,
@@ -62,9 +63,9 @@ describe('cape providers', (): void => {
     expect(cape).toEqual(png);
   });
 
-  it('returns undefined when LabyMod responds with 404 or network fails', async (): Promise<void> => {
+  it('reports a LabyMod network failure instead of a missing cape', async (): Promise<void> => {
     const failingFetch: typeof fetch = () => Promise.reject(new Error('Network offline'));
-    await expect(fetchLabymodCape(canonicalUuid, failingFetch)).resolves.toBeUndefined();
+    await expect(fetchLabymodCape(canonicalUuid, failingFetch)).rejects.toThrow('Network offline');
   });
 
   it('fetches MinecraftCapes with undashed UUID', async (): Promise<void> => {
@@ -186,13 +187,17 @@ describe('cape providers', (): void => {
     await expect(fetchSkinmcCape(canonicalUuid, customFetch)).resolves.toEqual(png);
   });
 
-  it('returns undefined when SkinMC has no cape, fails, or responds non-PNG', async (): Promise<void> => {
+  it('tells a missing SkinMC cape or non-PNG from a failure that may pass', async (): Promise<void> => {
     const notFoundFetch: typeof fetch = () =>
       Promise.resolve(new Response('Not found', { status: 404 }));
     await expect(fetchSkinmcCape(canonicalUuid, notFoundFetch)).resolves.toBeUndefined();
 
     const failingFetch: typeof fetch = () => Promise.reject(new Error('Network offline'));
-    await expect(fetchSkinmcCape(canonicalUuid, failingFetch)).resolves.toBeUndefined();
+    await expect(fetchSkinmcCape(canonicalUuid, failingFetch)).rejects.toThrow();
+    const busyFetch: typeof fetch = () => Promise.resolve(new Response('busy', { status: 503 }));
+    await expect(fetchSkinmcCape(canonicalUuid, busyFetch)).rejects.toBeInstanceOf(
+      CapeProviderUnavailableError,
+    );
 
     const notPngFetch: typeof fetch = () =>
       Promise.resolve(new Response('{"message":"ok"}', { status: 200 }));

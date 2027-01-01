@@ -6,6 +6,7 @@ import { z } from 'zod';
 
 import { english } from '../locales/en.js';
 import { getErrorKind } from '../logging/error-kind.js';
+import { INTERACTION_TTL_SECONDS } from '../oauth/constants.js';
 import {
   MicrosoftJavaOwnershipRequiredError,
   MicrosoftOAuthHttpError,
@@ -25,7 +26,6 @@ import { PAGE_CONTENT_SECURITY_POLICY } from './page-csp.js';
 import { microsoftVerificationRateLimit } from './rate-limit.js';
 import { microsoftOAuthCallbackRouteSchema, microsoftOAuthStartRouteSchema } from './schemas.js';
 
-const TRANSACTION_TTL_SECONDS = 5 * 60;
 const COOKIE_PREFIX = '__Secure-craftlogin_ms_';
 const CALLBACK_PATH = '/interaction/microsoft/callback';
 const transactionSchema = z.object({
@@ -92,7 +92,8 @@ export function registerMicrosoftOAuthRoutes(
       const transaction = createTransaction(interaction.interactionId);
       void reply.setCookie(transaction.cookieName, encodeTransaction(transaction), {
         httpOnly: true,
-        maxAge: TRANSACTION_TTL_SECONDS,
+        // The sign-in page is still open for a player who needs long at Microsoft.
+        maxAge: INTERACTION_TTL_SECONDS,
         path: CALLBACK_PATH,
         priority: 'high',
         sameSite: 'lax',
@@ -157,7 +158,6 @@ export function registerMicrosoftOAuthRoutes(
           return;
         }
         await sendResultPage(reply, 400, {
-          homeUrl,
           interactionId: transaction.interactionId,
           kind: 'rejected',
         });
@@ -166,7 +166,6 @@ export function registerMicrosoftOAuthRoutes(
       const authorizationCode = request.query.code;
       if (authorizationCode === undefined) {
         await sendResultPage(reply, 400, {
-          homeUrl,
           interactionId: transaction.interactionId,
           kind: 'rejected',
         });
@@ -185,21 +184,17 @@ export function registerMicrosoftOAuthRoutes(
         await reply.redirect(homeUrl, 303);
       } catch (error: unknown) {
         if (error instanceof MicrosoftJavaOwnershipRequiredError) {
-          setResultHeaders(reply);
-          await reply
-            .status(403)
-            .type('text/html; charset=utf-8')
-            .send(
-              renderMicrosoftOAuthResultPage({
-                homeUrl,
-                interactionId: transaction.interactionId,
-                kind: 'ownership-required',
-              }),
-            );
+          await sendResultPage(reply, 403, {
+            interactionId: transaction.interactionId,
+            kind: 'ownership-required',
+          });
           return;
         }
         if (error instanceof MicrosoftVerificationResolutionError) {
-          await sendResultPage(reply, 409, { homeUrl, kind: 'expired' });
+          await sendResultPage(reply, 409, {
+            interactionId: transaction.interactionId,
+            kind: 'expired',
+          });
           return;
         }
         if (error instanceof MicrosoftOAuthUnavailableError) {
@@ -215,7 +210,6 @@ export function registerMicrosoftOAuthRoutes(
             'Microsoft verification step failed',
           );
           await sendResultPage(reply, 503, {
-            homeUrl,
             interactionId: transaction.interactionId,
             kind: 'temporarily-unavailable',
           });
@@ -314,17 +308,9 @@ function clearTransactionCookie(reply: FastifyReply, cookieName: string): void {
 
 async function sendResultPage(
   reply: FastifyReply,
-  statusCode: 400 | 409 | 503,
+  statusCode: 400 | 403 | 409 | 503,
   input: MicrosoftOAuthResultPageInput,
 ): Promise<void> {
-  setResultHeaders(reply);
-  await reply
-    .status(statusCode)
-    .type('text/html; charset=utf-8')
-    .send(renderMicrosoftOAuthResultPage(input));
-}
-
-function setResultHeaders(reply: FastifyReply): void {
   void reply.headers({
     'cache-control': 'no-store',
     'content-security-policy': PAGE_CONTENT_SECURITY_POLICY,
@@ -332,4 +318,8 @@ function setResultHeaders(reply: FastifyReply): void {
     'x-content-type-options': 'nosniff',
     'x-frame-options': 'DENY',
   });
+  await reply
+    .status(statusCode)
+    .type('text/html; charset=utf-8')
+    .send(renderMicrosoftOAuthResultPage(input));
 }

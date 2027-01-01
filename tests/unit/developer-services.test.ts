@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  assertConsoleAuthentication,
   consoleAuthorizeUrl,
   consoleStatesEqual,
   createConsoleOidcTransaction,
@@ -10,10 +11,13 @@ import {
   type ConsoleOidcEndpoints,
 } from '../../src/api/developer-oidc-login.js';
 import {
+  ACCOUNT_CLIENT_ID,
+  ACCOUNT_CLIENT_NAME,
   CONSOLE_CLIENT_ID,
   CONSOLE_CLIENT_NAME,
-  type ConsoleClientStore,
+  ensureAccountClient,
   ensureConsoleClient,
+  type FirstPartyClientStore,
 } from '../../src/developers/console-client.js';
 import {
   resolveDeveloperIdentifier,
@@ -27,6 +31,7 @@ import type {
 } from '../../src/developers/session-store.js';
 import type { MinecraftPlayerLookup } from '../../src/mojang/client.js';
 import type { SessionSignal } from '../../src/oauth/session-security.js';
+import { createSessionSignal } from '../../src/oauth/session-security.js';
 
 const uuid = '069a79f4-44e9-4726-a5be-fca90e38aaf5';
 
@@ -43,17 +48,22 @@ describe('resolveDeveloperIdentifier', (): void => {
   it('canonicalizes a dashed or compact UUID without a lookup', async (): Promise<void> => {
     const offline = players((): Promise<undefined> => Promise.resolve(undefined));
 
-    await expect(resolveDeveloperIdentifier(uuid, offline)).resolves.toBe(uuid);
-    await expect(resolveDeveloperIdentifier(uuid.replaceAll('-', ''), offline)).resolves.toBe(uuid);
+    for (const identifier of [uuid, uuid.replaceAll('-', '')]) {
+      await expect(resolveDeveloperIdentifier(identifier, offline)).resolves.toEqual({ uuid });
+    }
   });
 
-  it('resolves a Minecraft name through the player lookup', async (): Promise<void> => {
+  it('resolves a Minecraft name to the player as Mojang spells it', async (): Promise<void> => {
     const lookup = players((name) =>
-      Promise.resolve(name === 'Notch' ? { username: 'Notch', uuid } : undefined),
+      Promise.resolve(name === 'notch' ? { username: 'Notch', uuid } : undefined),
     );
 
-    await expect(resolveDeveloperIdentifier('Notch', lookup)).resolves.toBe(uuid);
-    await expect(resolveDeveloperIdentifier('  Notch  ', lookup)).resolves.toBe(uuid);
+    for (const identifier of ['notch', '  notch  ']) {
+      await expect(resolveDeveloperIdentifier(identifier, lookup)).resolves.toEqual({
+        username: 'Notch',
+        uuid,
+      });
+    }
   });
 
   it('returns undefined for an unknown name, an empty value, or no lookup', async (): Promise<void> => {
@@ -112,18 +122,18 @@ describe('resolveOwnerProfile', (): void => {
 
     await expect(resolveOwnerProfile(undefined, lookup)).resolves.toBeUndefined();
     await expect(resolveOwnerProfile('   ', lookup)).resolves.toBeUndefined();
-    await expect(resolveOwnerProfile('Nobody', lookup)).resolves.toBeUndefined();
+    await expect(resolveOwnerProfile('Nobody', lookup)).rejects.toThrow('could not be resolved');
   });
 });
 
-type UpsertOptions = Parameters<ConsoleClientStore['app']['upsert']>[0];
-type UpdateManyOptions = Parameters<ConsoleClientStore['app']['updateMany']>[0];
+type UpsertOptions = Parameters<FirstPartyClientStore['app']['upsert']>[0];
+type UpdateManyOptions = Parameters<FirstPartyClientStore['app']['updateMany']>[0];
 
 describe('ensureConsoleClient', (): void => {
   it('seeds the console atomically by its fixed client id', async (): Promise<void> => {
     const upserts: UpsertOptions[] = [];
     const updates: UpdateManyOptions[] = [];
-    const store: ConsoleClientStore = {
+    const store: FirstPartyClientStore = {
       app: {
         upsert: (options: UpsertOptions): Promise<{ clientId: string; id: string }> => {
           upserts.push(options);
@@ -166,7 +176,7 @@ describe('ensureConsoleClient', (): void => {
   it('adopts an unowned console client for the configured owner', async (): Promise<void> => {
     const ownerUuid = '4a11ca60-63b6-451f-82eb-50119d8e5052';
     const updates: UpdateManyOptions[] = [];
-    const store: ConsoleClientStore = {
+    const store: FirstPartyClientStore = {
       app: {
         upsert: (options: UpsertOptions): Promise<{ clientId: string; id: string }> =>
           Promise.resolve({ clientId: options.create.clientId, id: 'internal-id' }),
@@ -183,6 +193,45 @@ describe('ensureConsoleClient', (): void => {
       data: { ownerUuid },
       where: { id: 'internal-id', ownerUuid: null },
     });
+  });
+});
+
+describe('ensureAccountClient', (): void => {
+  it('seeds a public client without an owner and restores only its fixed values', async (): Promise<void> => {
+    const upserts: UpsertOptions[] = [];
+    const updates: UpdateManyOptions[] = [];
+    const store: FirstPartyClientStore = {
+      app: {
+        upsert: (options: UpsertOptions): Promise<{ clientId: string; id: string }> => {
+          upserts.push(options);
+          return Promise.resolve({ clientId: options.create.clientId, id: 'internal-id' });
+        },
+        updateMany: (options: UpdateManyOptions): Promise<{ count: number }> => {
+          updates.push(options);
+          return Promise.resolve({ count: 1 });
+        },
+      },
+    };
+
+    await ensureAccountClient(store, 'https://craftlogin.com');
+
+    expect(upserts).toHaveLength(1);
+    expect(upserts[0]?.where).toEqual({ clientId: ACCOUNT_CLIENT_ID });
+    expect(upserts[0]?.create).toMatchObject({
+      clientId: ACCOUNT_CLIENT_ID,
+      clientSecretHash: null,
+      name: ACCOUNT_CLIENT_NAME,
+      ownerUuid: null,
+      redirectUris: ['https://craftlogin.com/account/callback'],
+    });
+    expect(upserts[0]?.update).toEqual({
+      name: ACCOUNT_CLIENT_NAME,
+      redirectUris: ['https://craftlogin.com/account/callback'],
+    });
+    // The label is restored only when it was stripped, and nobody ever becomes the owner.
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.where).toEqual({ id: 'internal-id', verifiedAt: null });
+    expect(updates[0]?.data).not.toHaveProperty('ownerUuid');
   });
 });
 
@@ -214,6 +263,9 @@ describe('Developer Console OIDC client', (): void => {
     expect(url.searchParams.get('state')).toBe(transaction.state);
     expect(url.searchParams.get('code_challenge')).toBe(transaction.challenge);
     expect(url.searchParams.get('code_challenge_method')).toBe('S256');
+
+    const wider = consoleAuthorizeUrl({ ...endpoints, scope: 'openid profile' }, 'state', 'proof');
+    expect(new URL(wider).searchParams.get('scope')).toBe('openid profile');
   });
 
   it('compares callback states in constant time', (): void => {
@@ -227,17 +279,62 @@ describe('Developer Console OIDC client', (): void => {
     const fetchImplementation = stubFetch((url) => {
       calls.push(url);
       if (url.endsWith('/oauth2/token')) {
-        return Response.json({ access_token: 'console-token', token_type: 'Bearer' });
+        return Response.json({
+          access_token: 'console-token',
+          id_token: 'console-id-token',
+          token_type: 'Bearer',
+        });
       }
       return Response.json({ sub: '123e4567-e89b-42d3-a456-426614174000' });
     });
     const scoped = { ...endpoints, fetchImplementation };
 
-    await expect(exchangeConsoleCode(scoped, 'code', 'verifier')).resolves.toBe('console-token');
-    await expect(fetchConsoleSubject(scoped, 'console-token')).resolves.toBe(
+    await expect(exchangeConsoleCode(scoped, 'code', 'verifier', '203.0.113.7')).resolves.toEqual({
+      accessToken: 'console-token',
+      idToken: 'console-id-token',
+    });
+    await expect(fetchConsoleSubject(scoped, 'console-token', '203.0.113.7')).resolves.toBe(
       '123e4567-e89b-42d3-a456-426614174000',
     );
     expect(calls).toEqual([scoped.tokenEndpoint, scoped.userInfoEndpoint]);
+  });
+
+  it('refuses a token response without an ID token', async (): Promise<void> => {
+    const scoped = {
+      ...endpoints,
+      fetchImplementation: stubFetch(() =>
+        Response.json({ access_token: 'console-token', token_type: 'Bearer' }),
+      ),
+    };
+
+    await expect(
+      exchangeConsoleCode(scoped, 'code', 'verifier', '203.0.113.7'),
+    ).rejects.toBeInstanceOf(ConsoleOidcError);
+  });
+
+  it('accepts only sign-in methods that reach the player', (): void => {
+    const subject = '123e4567-e89b-42d3-a456-426614174000';
+    const idToken = (claims: object): string =>
+      `header.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.signature`;
+
+    for (const amr of ['minecraft_online_mode', 'microsoft_oauth']) {
+      expect(() => {
+        assertConsoleAuthentication(idToken({ amr: [amr], sub: subject }), subject);
+      }).not.toThrow();
+    }
+    for (const token of [
+      idToken({ amr: ['minecraft_profile_skin'], sub: subject }),
+      idToken({ amr: [], sub: subject }),
+      idToken({ sub: subject }),
+      idToken({ amr: ['minecraft_online_mode'], sub: 'someone-else' }),
+      idToken({ amr: 'minecraft_online_mode', sub: subject }),
+      'not-a-token',
+      'header.%%%.signature',
+    ]) {
+      expect(() => {
+        assertConsoleAuthentication(token, subject);
+      }).toThrow(ConsoleOidcError);
+    }
   });
 
   it('rejects failed token and userinfo responses without details', async (): Promise<void> => {
@@ -245,19 +342,23 @@ describe('Developer Console OIDC client', (): void => {
       ...endpoints,
       fetchImplementation: stubFetch(() => new Response('no', { status: 500 })),
     };
-    await expect(exchangeConsoleCode(failing, 'code', 'verifier')).rejects.toBeInstanceOf(
+    await expect(
+      exchangeConsoleCode(failing, 'code', 'verifier', '203.0.113.7'),
+    ).rejects.toBeInstanceOf(ConsoleOidcError);
+    await expect(fetchConsoleSubject(failing, 'token', '203.0.113.7')).rejects.toBeInstanceOf(
       ConsoleOidcError,
     );
-    await expect(fetchConsoleSubject(failing, 'token')).rejects.toBeInstanceOf(ConsoleOidcError);
 
     const malformed = {
       ...endpoints,
       fetchImplementation: stubFetch(() => Response.json({ unexpected: true })),
     };
-    await expect(exchangeConsoleCode(malformed, 'code', 'verifier')).rejects.toBeInstanceOf(
+    await expect(
+      exchangeConsoleCode(malformed, 'code', 'verifier', '203.0.113.7'),
+    ).rejects.toBeInstanceOf(ConsoleOidcError);
+    await expect(fetchConsoleSubject(malformed, 'token', '203.0.113.7')).rejects.toBeInstanceOf(
       ConsoleOidcError,
     );
-    await expect(fetchConsoleSubject(malformed, 'token')).rejects.toBeInstanceOf(ConsoleOidcError);
   });
 });
 
@@ -267,7 +368,7 @@ const sessionId = `ds_${'a'.repeat(43)}`;
 class SessionStoreStub {
   public record: DeveloperSessionRecord | undefined = {
     expiresInSeconds: 3_600,
-    ipAddress: '203.0.113.9',
+    ipReference: createSessionSignal('seed', '203.0.113.9', 'seed', 'k'.repeat(32)).ipReference,
     issuedAtMilliseconds: Date.now(),
     role: 'developer',
     sessionId,
@@ -297,6 +398,11 @@ class SessionStoreStub {
     return Promise.resolve();
   }
 
+  public revokeAllForUser(userUuid: string): Promise<void> {
+    this.revoked.push(`every session of ${userUuid}`);
+    return Promise.resolve();
+  }
+
   public keyIdFor(value: string): string {
     return `key:${value}`;
   }
@@ -308,7 +414,7 @@ class SessionStoreStub {
         : [
             {
               expiresInSeconds: this.record.expiresInSeconds,
-              ipAddress: this.record.ipAddress,
+              ipReference: this.record.ipReference,
               issuedAtMilliseconds: this.record.issuedAtMilliseconds,
               role: this.record.role,
               sessionKeyId: `key:${this.record.sessionId}`,
@@ -400,7 +506,8 @@ describe('DeveloperSessionService', (): void => {
       }),
     ).resolves.toBeDefined();
     expect(anomalies).toHaveLength(1);
-    expect(anomalies[0]?.ipAddress).toBe('198.51.100.22');
+    expect(anomalies[0]?.ipReference).toMatch(/^ip_[A-Za-z0-9_-]{22}$/u);
+    expect(JSON.stringify(anomalies[0])).not.toContain('198.51.100');
   });
 
   it('revokes access immediately when the UUID leaves the registry', async (): Promise<void> => {

@@ -1,3 +1,5 @@
+import { WorkBudget } from '../infrastructure/work-budget.js';
+import { createPublicFetch } from '../infrastructure/public-fetch.js';
 import { createHash } from 'node:crypto';
 
 import { getErrorKind } from '../logging/error-kind.js';
@@ -35,6 +37,8 @@ import {
 const RENDER_CACHE_SECONDS = 24 * 60 * 60;
 const CAPE_CACHE_SECONDS = 60 * 60;
 const CAPE_MISSING_CACHE_SECONDS = 10 * 60;
+// Long enough to keep a dead provider from delaying every render, short enough to recover.
+const CAPE_FAILURE_CACHE_SECONDS = 60;
 // Bump whenever the pixel output changes so stale renders are never served.
 const RENDERER_VERSION = 'v17';
 // Views that show the worn cape must key it into the render cache identity.
@@ -94,11 +98,16 @@ export interface AvatarLogger {
 }
 
 export class CachedAvatarService implements AvatarService {
+  // The queue holds a full administrator list, whose faces are all requested at once.
+  private readonly renderBudget = new WorkBudget(2, 64);
+  private readonly publicFetch: typeof fetch;
   private readonly inFlightRenders = new Map<string, Promise<AvatarLookupResult>>();
   private readonly inFlightRequests = new Map<string, Promise<AvatarLookupResult>>();
   private readonly inFlightTextures = new Map<string, Promise<Buffer>>();
 
-  public constructor(private readonly options: CachedAvatarServiceOptions) {}
+  public constructor(private readonly options: CachedAvatarServiceOptions) {
+    this.publicFetch = createPublicFetch(options.fetch);
+  }
 
   public async findRawSkin(subject: string): Promise<AvatarLookupResult> {
     const source = await this.findSource(subject);
@@ -106,7 +115,7 @@ export class CachedAvatarService implements AvatarService {
       return source;
     }
     try {
-      await decodeSkinTexture(source.body);
+      await this.renderBudget.run(() => decodeSkinTexture(source.body));
     } catch (error: unknown) {
       this.logFailure(error, 'decode-raw-skin');
       return { status: 'unavailable' };
@@ -129,10 +138,12 @@ export class CachedAvatarService implements AvatarService {
     const cacheKey = `avatar-processed:${RENDERER_VERSION}:${source.texture.hash}`;
     const identity = `processed:${source.texture.hash}`;
     try {
-      const body = await this.cachedTexture(cacheKey, async (): Promise<Buffer> => {
-        const texture = await decodeSkinTexture(source.body);
-        return await encodeProcessedSkin(texture);
-      });
+      const body = await this.cachedTexture(cacheKey, () =>
+        this.renderBudget.run(async (): Promise<Buffer> => {
+          const texture = await decodeSkinTexture(source.body);
+          return await encodeProcessedSkin(texture);
+        }),
+      );
       return foundRenderedImage(body, identity);
     } catch (error: unknown) {
       this.logFailure(error, 'process-skin');
@@ -254,9 +265,14 @@ export class CachedAvatarService implements AvatarService {
     };
 
     if (provider === 'any') {
+      // Third-party providers are best effort: one being down must not hide a cape
+      // another has, nor turn "no cape" into an error.
       for (const candidate of SPECIFIC_CAPE_PROVIDERS) {
         const result = await this.resolveSpecificCape(profile, identity, candidate);
-        if (result.status === 'found' || result.status === 'unavailable') {
+        if (
+          result.status === 'found' ||
+          (result.status === 'unavailable' && candidate === 'mojang')
+        ) {
           return result;
         }
       }
@@ -300,7 +316,9 @@ export class CachedAvatarService implements AvatarService {
     if (result.status !== 'found') {
       return { status: result.status === 'failed' ? 'unavailable' : 'not-found' };
     }
-    return foundRenderedImage(result.body, `cape:${provider}:${identity.canonicalUuid}`);
+    // The player can change this cape while the URL stays the same, so the tag names the bytes.
+    const digest = createHash('sha256').update(result.body).digest('base64url');
+    return foundRenderedImage(result.body, `cape:${provider}:${digest}`);
   }
 
   public async render(
@@ -319,6 +337,7 @@ export class CachedAvatarService implements AvatarService {
     if (pending !== undefined) {
       return await pending;
     }
+    if (this.inFlightRequests.size >= 256) return { status: 'unavailable' };
     const operation = this.renderForSubject(subject, renderOptions);
     this.inFlightRequests.set(requestKey, operation);
     try {
@@ -369,7 +388,9 @@ export class CachedAvatarService implements AvatarService {
     if (pending !== undefined) {
       return await pending;
     }
-    const operation = this.renderAndCache(cacheKey, identity, source, renderOptions, cape?.body);
+    const operation = this.renderBudget
+      .run(() => this.renderAndCache(cacheKey, identity, source, renderOptions, cape?.body))
+      .catch((): AvatarLookupResult => ({ status: 'unavailable' }));
     this.inFlightRenders.set(cacheKey, operation);
     try {
       return await operation;
@@ -618,20 +639,24 @@ export class CachedAvatarService implements AvatarService {
       this.logFailure(error, `read-${provider}-cape-cache`);
     }
 
+    const rememberMiss = async (seconds: number): Promise<void> => {
+      try {
+        await this.options.cache.write(missingKey, '1', seconds);
+      } catch (error: unknown) {
+        this.logFailure(error, `write-${provider}-cape-missing-cache`);
+      }
+    };
     let body: Buffer | undefined;
     try {
-      body = await fetchThirdPartyCape(provider, identity, this.options.fetch);
+      body = await fetchThirdPartyCape(provider, identity, this.publicFetch);
     } catch (error: unknown) {
       this.logFailure(error, `fetch-${provider}-cape`);
+      await rememberMiss(CAPE_FAILURE_CACHE_SECONDS);
       return { status: 'failed' };
     }
 
     if (body === undefined) {
-      try {
-        await this.options.cache.write(missingKey, '1', CAPE_MISSING_CACHE_SECONDS);
-      } catch (error: unknown) {
-        this.logFailure(error, `write-${provider}-cape-missing-cache`);
-      }
+      await rememberMiss(CAPE_MISSING_CACHE_SECONDS);
       return { status: 'missing' };
     }
 

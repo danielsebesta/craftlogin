@@ -10,7 +10,7 @@ import { PrismaAppIconStore } from '../developers/app-icon-store.js';
 import { PrismaAppManager } from '../developers/app-management.js';
 import { resolveOwnerProfile } from '../developers/developer-identifier.js';
 import { PrismaDeveloperAccessRepository } from '../developers/developer-repository.js';
-import { ensureConsoleClient } from '../developers/console-client.js';
+import { ensureAccountClient, ensureConsoleClient } from '../developers/console-client.js';
 import { DeveloperSessionService } from '../developers/session-service.js';
 import { RedisDeveloperSessionStore } from '../developers/session-store.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
@@ -20,7 +20,7 @@ import { InfrastructureReadinessCheck } from '../infrastructure/readiness.js';
 import { getErrorKind } from '../logging/error-kind.js';
 import { createLogger } from '../logging/logger.js';
 import { RedisMinecraftCache } from '../mojang/cache.js';
-import { HttpMojangClient } from '../mojang/client.js';
+import { HttpMojangClient, PUBLIC_MOJANG_REQUESTS_PER_MINUTE } from '../mojang/client.js';
 import { HttpDefaultSkinStore } from '../mojang/default-skins.js';
 import { HttpSkinStore } from '../mojang/skin-store.js';
 import { ExpiredRefreshTokenSweeper } from '../oauth/refresh-token-sweeper.js';
@@ -32,6 +32,7 @@ import { MicrosoftOAuthVerificationService } from '../verification/microsoft-oau
 import { RedisSkinVerificationStore } from '../verification/redis-skin-verification-store.js';
 import { SkinVerificationService } from '../verification/skin-verification-service.js';
 import { VerificationResolver } from '../verification/verification-resolver.js';
+import { MojangUsernameResolver, PrismaUsernameStore } from '../users/username-resolver.js';
 import { PrismaVerifiedUserRepository } from '../users/verified-user-repository.js';
 import { ProviderAccessTokenAuthenticator } from './access-token-authenticator.js';
 import { PrismaAppRegistrar } from './app-registration.js';
@@ -39,6 +40,7 @@ import { renderAuthorizationError } from './authorization-error-page.js';
 import { PrismaClientDirectory } from './client-directory.js';
 import { PrismaCurrentUserLookup } from './current-user.js';
 import { DeveloperRequestAuthenticator } from './developer-authentication.js';
+import { renderLogoutPage, renderLogoutSuccessPage } from './logout-page.js';
 import { createApiServer } from './server.js';
 
 const bootstrapLogger = createLogger('info');
@@ -48,8 +50,12 @@ async function main(): Promise<void> {
   const credentials = loadOAuthCredentials(process.env, environment.nodeEnvironment);
   const microsoftCredentials = loadMicrosoftOAuthCredentials(process.env);
   const logger = createLogger(environment.logLevel);
-  const database = createDatabaseClient(environment.databaseUrl);
+  const database = createDatabaseClient(environment.databaseUrl, environment.databasePoolMax);
   const redis = createRedisClient(environment.redisUrl);
+  const cacheRedis = createRedisClient(environment.cacheRedisUrl);
+  cacheRedis.on('error', (error: Error): void => {
+    logger.warn({ errorKind: getErrorKind(error) }, 'Cache Redis connection failed');
+  });
 
   redis.on('error', (error: Error): void => {
     logger.error({ errorKind: getErrorKind(error) }, 'Redis connection failed');
@@ -58,18 +64,21 @@ async function main(): Promise<void> {
   let server: Awaited<ReturnType<typeof createApiServer>> | null = null;
   const sweeper = new ExpiredRefreshTokenSweeper(database, logger);
   try {
-    await Promise.all([database.$connect(), redis.connect()]);
+    await Promise.all([database.$connect(), redis.connect(), cacheRedis.connect()]);
     sweeper.start();
     const [developerSessionKey] = credentials.cookieKeys;
     if (developerSessionKey === undefined) {
       throw new TypeError('A cookie key is required for developer sessions');
     }
-    const mojangCache = new RedisMinecraftCache(redis);
-    const players = new HttpMojangClient({ cache: mojangCache });
+    const mojangCache = new RedisMinecraftCache(cacheRedis);
+    // Public avatar and profile traffic has its own allowance and cooldown, so it
+    // cannot stop the lookups that sign-in depends on.
+    const players = new HttpMojangClient({
+      cache: mojangCache,
+      requestsPerMinute: PUBLIC_MOJANG_REQUESTS_PER_MINUTE,
+    });
+    const verificationPlayers = new HttpMojangClient({ cache: mojangCache });
     const owner = await resolveOwnerProfile(environment.developerOwner, players);
-    if (environment.developerOwner !== undefined && owner === undefined) {
-      logger.warn('The configured DEVELOPER_OWNER could not be resolved to a Minecraft profile');
-    }
     const developers = new PrismaDeveloperAccessRepository(database, owner?.uuid);
     if (owner !== undefined) {
       // The owner is re-granted on every boot so the account stays admin even
@@ -78,6 +87,7 @@ async function main(): Promise<void> {
       await developers.setVerified(owner.uuid, true);
       logger.info({ ownerUuid: owner.uuid }, 'Developer owner ensured');
     }
+    const usernames = new MojangUsernameResolver(players, new PrismaUsernameStore(database));
     const verification = new RedisVerificationStore(redis);
     const developerSessions = new DeveloperSessionService(
       new RedisDeveloperSessionStore(redis),
@@ -86,14 +96,14 @@ async function main(): Promise<void> {
       developerSessionKey,
     );
     const developerAuthentication = new DeveloperRequestAuthenticator(developerSessions);
-    const clients = new PrismaClientDirectory(database);
+    const clients = new PrismaClientDirectory(database, logger);
     const skins = new HttpSkinStore({ cache: mojangCache, logger });
     const verifiedUsers = new PrismaVerifiedUserRepository(database);
     const skinVerification = new SkinVerificationService(
       new RedisSkinVerificationStore(redis),
       verification,
-      players,
-      skins,
+      verificationPlayers,
+      new HttpSkinStore({ cache: mojangCache, logger }),
       verifiedUsers,
       logger,
     );
@@ -105,23 +115,29 @@ async function main(): Promise<void> {
           : { clientSecret: microsoftCredentials.clientSecret }),
         redirectUri: `${environment.oidcIssuer}/interaction/microsoft/callback`,
       }),
-      new VerificationResolver(verification, verifiedUsers, players),
+      new VerificationResolver(verification, verifiedUsers, verificationPlayers),
     );
     const consoleClient = await ensureConsoleClient(database, environment.oidcIssuer, owner?.uuid);
+    await ensureAccountClient(database, environment.oidcIssuer);
     const oauth = createOAuthRuntime(
       {
+        clientNames: clients,
         cookieKeys: credentials.cookieKeys,
         issuer: environment.oidcIssuer,
         jwks: credentials.jwks,
         logger,
         microsoftVerificationEnabled: true,
+        logoutSource: renderLogoutPage,
+        postLogoutSuccessSource: renderLogoutSuccessPage,
         renderError: renderAuthorizationError,
         skinVerification,
+        usernames,
       },
       database,
       redis,
     );
-    oauth.provider.proxy = environment.httpTrustProxy;
+    oauth.provider.proxy =
+      environment.httpTrustedProxies !== undefined || environment.httpTrustProxy;
     installSessionSignalLogging(oauth.provider, logger, credentials.cookieKeys);
     const avatars = new CachedAvatarService({
       cache: mojangCache,
@@ -138,6 +154,7 @@ async function main(): Promise<void> {
       apps: new PrismaAppRegistrar(database),
       clients,
       cookieKeys: credentials.cookieKeys,
+      database,
       developerAuthentication,
       consoleClient,
       developerSessions,
@@ -157,9 +174,10 @@ async function main(): Promise<void> {
       oidcHandler: oauth.provider.callback(),
       ...(owner === undefined ? {} : { ownerUuid: owner.uuid }),
       rateLimitRedis: redis,
+      redis,
       readiness: new InfrastructureReadinessCheck(database, redis),
-      trustProxy: environment.httpTrustProxy,
-      users: new PrismaCurrentUserLookup(database),
+      trustProxy: environment.httpTrustedProxies ?? environment.httpTrustProxy,
+      users: new PrismaCurrentUserLookup(database, usernames),
     });
     await server.listen({ host: environment.httpHost, port: environment.httpPort });
     logger.info(
@@ -168,7 +186,7 @@ async function main(): Promise<void> {
     );
   } catch (error: unknown) {
     try {
-      await closeResources(server, sweeper, redis, database, logger);
+      await closeResources(server, sweeper, redis, cacheRedis, database, logger);
     } catch (cleanupError: unknown) {
       throw new AggregateError([error, cleanupError], 'API startup and cleanup failed', {
         cause: cleanupError,
@@ -183,7 +201,7 @@ async function main(): Promise<void> {
       return;
     }
     shuttingDown = true;
-    void closeResources(server, sweeper, redis, database, logger)
+    void closeResources(server, sweeper, redis, cacheRedis, database, logger)
       .then((): void => {
         logger.info({ signal }, 'CraftLogin API stopped');
       })
@@ -200,6 +218,7 @@ async function closeResources(
   server: Awaited<ReturnType<typeof createApiServer>> | null,
   sweeper: ExpiredRefreshTokenSweeper,
   redis: Redis,
+  cacheRedis: Redis,
   database: PrismaClient,
   logger: Logger,
 ): Promise<void> {
@@ -213,15 +232,14 @@ async function closeResources(
       failures.push(error);
     }
   }
-  try {
-    if (redis.status === 'ready') {
-      await redis.quit();
-    } else {
-      redis.disconnect();
+  for (const client of [redis, cacheRedis]) {
+    try {
+      if (client.status === 'ready') await client.quit();
+      else client.disconnect();
+    } catch (error: unknown) {
+      client.disconnect();
+      failures.push(error);
     }
-  } catch (error: unknown) {
-    redis.disconnect();
-    failures.push(error);
   }
   try {
     await database.$disconnect();

@@ -30,10 +30,16 @@ export type InteractionVerifiedIdentity = AuthenticatedMinecraftPlayer & {
 };
 
 export type VerificationStatus =
-  | { status: 'expired' }
+  | {
+      status: 'expired';
+      /** True when the record ended because the player confirmed the identity. */
+      finalized?: true;
+    }
   | { status: 'pending'; code: string | null }
   | {
       status: 'verified';
       player: AuthenticatedMinecraftPlayer;
       resolvedAt: string;
+      /** True when the in-game join delivered a confirmation code the browser must echo back. */
+      requiresConfirmCode?: boolean;
     };
